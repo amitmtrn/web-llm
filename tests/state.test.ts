@@ -1,0 +1,238 @@
+import { describe, expect, it } from 'vitest';
+import {
+  canClear,
+  canSend,
+  canStop,
+  initialState,
+  isBusy,
+  reducer,
+  statusLabel,
+  type Action,
+  type AppState,
+} from '../src/state';
+
+const MODEL = 'HuggingFaceTB/SmolLM2-135M-Instruct';
+const OTHER = 'HuggingFaceTB/SmolLM2-360M-Instruct';
+const run = (actions: Action[], from: AppState = initialState(MODEL)): AppState => actions.reduce(reducer, from);
+
+const loading = (): AppState => run([{ type: 'LOAD_START', modelId: MODEL }]);
+const ready = (): AppState => reducer(loading(), { type: 'LOAD_READY', loadId: 1 });
+const generating = (): AppState => reducer(ready(), { type: 'SEND', content: 'hello' });
+const stats = { numTokens: 3, durationMs: 100, stopped: false };
+const last = <T>(items: readonly T[]): T | undefined => items[items.length - 1];
+
+describe('initial state', () => {
+  it('starts idle with nothing loaded', () => {
+    const state = initialState(MODEL);
+    expect(state).toMatchObject({ status: 'idle', modelId: MODEL, messages: [], error: null });
+    expect(canSend(state)).toBe(false);
+    expect(canStop(state)).toBe(false);
+    expect(canClear(state)).toBe(false);
+    expect(isBusy(state)).toBe(false);
+    expect(statusLabel(state)).toBe('Not loaded');
+  });
+
+  it('changes the selected model while idle', () => {
+    expect(run([{ type: 'SELECT_MODEL', modelId: OTHER }]).modelId).toBe(OTHER);
+  });
+
+  it('ignores SELECT_MODEL once a model is loading or loaded', () => {
+    expect(reducer(loading(), { type: 'SELECT_MODEL', modelId: OTHER }).modelId).toBe(MODEL);
+    expect(reducer(ready(), { type: 'SELECT_MODEL', modelId: OTHER }).modelId).toBe(MODEL);
+  });
+});
+
+describe('loading', () => {
+  it('idle -> loading', () => {
+    const state = loading();
+    expect(state).toMatchObject({ status: 'loading', loadId: 1 });
+    expect(isBusy(state)).toBe(true);
+    expect(canSend(state)).toBe(false);
+  });
+
+  it('accumulates progress for the current load', () => {
+    const state = run(
+      [
+        { type: 'LOAD_PROGRESS', loadId: 1, event: { file: 'a', status: 'progress', loaded: 5, total: 10 } },
+        { type: 'LOAD_PROGRESS', loadId: 1, event: { file: 'b', status: 'initiate' } },
+      ],
+      loading(),
+    );
+    expect(state.progress.files).toHaveLength(2);
+    expect(state.progress.files[0]).toMatchObject({ loaded: 5, total: 10 });
+  });
+
+  it('ignores progress, ready and error from a stale load', () => {
+    const state = loading();
+    const stale = 0;
+    expect(
+      reducer(state, { type: 'LOAD_PROGRESS', loadId: stale, event: { file: 'a', status: 'initiate' } }),
+    ).toBe(state);
+    expect(reducer(state, { type: 'LOAD_READY', loadId: stale })).toBe(state);
+    expect(reducer(state, { type: 'LOAD_ERROR', loadId: stale, message: 'x' })).toBe(state);
+  });
+
+  it('loading -> ready', () => {
+    const state = ready();
+    expect(state.status).toBe('ready');
+    expect(canSend(state)).toBe(true);
+    expect(statusLabel(state)).toBe('Ready');
+  });
+
+  it('loading -> error, and error -> loading on retry', () => {
+    const failed = reducer(loading(), { type: 'LOAD_ERROR', loadId: 1, message: 'Failed to fetch' });
+    expect(failed).toMatchObject({ status: 'error', error: 'Failed to fetch' });
+    expect(canSend(failed)).toBe(false);
+
+    const retry = reducer(failed, { type: 'LOAD_START', modelId: MODEL });
+    expect(retry).toMatchObject({ status: 'loading', error: null, loadId: 2 });
+  });
+
+  it('switching model from ready reloads and keeps the conversation', () => {
+    const chatted = run(
+      [
+        { type: 'TOKEN', requestId: 2, text: 'hi' },
+        { type: 'GENERATE_DONE', requestId: 2, text: 'hi', stats },
+      ],
+      generating(),
+    );
+    const next = reducer(chatted, { type: 'LOAD_START', modelId: OTHER });
+    expect(next).toMatchObject({ status: 'loading', modelId: OTHER, loadId: 2 });
+    expect(next.messages).toHaveLength(2);
+    expect(next.progress.files).toEqual([]);
+  });
+
+  it('a newer load supersedes an older one', () => {
+    const second = reducer(loading(), { type: 'LOAD_START', modelId: OTHER });
+    expect(second.loadId).toBe(2);
+    expect(reducer(second, { type: 'LOAD_READY', loadId: 1 }).status).toBe('loading');
+    expect(reducer(second, { type: 'LOAD_READY', loadId: 2 }).status).toBe('ready');
+  });
+});
+
+describe('generating', () => {
+  it('ready -> generating adds the user message and an assistant placeholder', () => {
+    const state = generating();
+    expect(state.status).toBe('generating');
+    expect(state.messages).toEqual([
+      { role: 'user', content: 'hello' },
+      { role: 'assistant', content: '' },
+    ]);
+    expect(canStop(state)).toBe(true);
+    expect(canSend(state)).toBe(false);
+    expect(canClear(state)).toBe(false);
+  });
+
+  it('cannot send when not ready or when the text is blank', () => {
+    const idle = initialState(MODEL);
+    expect(reducer(idle, { type: 'SEND', content: 'hi' })).toBe(idle);
+    const l = loading();
+    expect(reducer(l, { type: 'SEND', content: 'hi' })).toBe(l);
+    const r = ready();
+    expect(reducer(r, { type: 'SEND', content: '   \n' })).toBe(r);
+    const g = generating();
+    expect(reducer(g, { type: 'SEND', content: 'again' })).toBe(g);
+  });
+
+  it('appends streamed tokens to the assistant message', () => {
+    const { requestId } = generating();
+    const state = run(
+      [
+        { type: 'TOKEN', requestId, text: 'Hi' },
+        { type: 'TOKEN', requestId, text: ' there' },
+      ],
+      generating(),
+    );
+    expect(last(state.messages)).toEqual({ role: 'assistant', content: 'Hi there' });
+  });
+
+  it('ignores tokens from a stale request', () => {
+    const state = generating();
+    expect(reducer(state, { type: 'TOKEN', requestId: state.requestId - 1, text: 'x' })).toBe(state);
+  });
+
+  it('generating -> ready on done; streamed text wins over the final text', () => {
+    const start = generating();
+    const state = run(
+      [
+        { type: 'TOKEN', requestId: start.requestId, text: 'streamed' },
+        { type: 'GENERATE_DONE', requestId: start.requestId, text: 'final', stats },
+      ],
+      start,
+    );
+    expect(state.status).toBe('ready');
+    expect(last(state.messages)!.content).toBe('streamed');
+    expect(state.lastStats).toEqual(stats);
+    expect(canClear(state)).toBe(true);
+  });
+
+  it('uses the final text when nothing was streamed', () => {
+    const start = generating();
+    const state = reducer(start, { type: 'GENERATE_DONE', requestId: start.requestId, text: 'final', stats });
+    expect(last(state.messages)).toEqual({ role: 'assistant', content: 'final' });
+  });
+
+  it('drops the placeholder when generation produced nothing (e.g. stopped at once)', () => {
+    const start = generating();
+    const state = reducer(start, {
+      type: 'GENERATE_DONE',
+      requestId: start.requestId,
+      text: '',
+      stats: { ...stats, numTokens: 0, stopped: true },
+    });
+    expect(state.status).toBe('ready');
+    expect(state.messages).toEqual([{ role: 'user', content: 'hello' }]);
+  });
+
+  it('a generation error returns to ready with the error and keeps partial text', () => {
+    const start = generating();
+    const empty = reducer(start, { type: 'GENERATE_ERROR', requestId: start.requestId, message: 'boom' });
+    expect(empty).toMatchObject({ status: 'ready', error: 'boom' });
+    expect(empty.messages).toEqual([{ role: 'user', content: 'hello' }]);
+
+    const partial = run(
+      [
+        { type: 'TOKEN', requestId: start.requestId, text: 'par' },
+        { type: 'GENERATE_ERROR', requestId: start.requestId, message: 'boom' },
+      ],
+      start,
+    );
+    expect(last(partial.messages)).toEqual({ role: 'assistant', content: 'par' });
+    expect(reducer(partial, { type: 'DISMISS_ERROR' }).error).toBeNull();
+  });
+
+  it('sending again clears a previous generation error', () => {
+    const start = generating();
+    const failed = reducer(start, { type: 'GENERATE_ERROR', requestId: start.requestId, message: 'boom' });
+    expect(reducer(failed, { type: 'SEND', content: 'retry' })).toMatchObject({ status: 'generating', error: null });
+  });
+
+  it('switching model mid-generation drops the empty placeholder and invalidates the request', () => {
+    const start = generating();
+    const next = reducer(start, { type: 'LOAD_START', modelId: OTHER });
+    expect(next.status).toBe('loading');
+    expect(next.messages).toEqual([{ role: 'user', content: 'hello' }]);
+    expect(reducer(next, { type: 'TOKEN', requestId: start.requestId, text: 'late' })).toBe(next);
+    expect(reducer(next, { type: 'GENERATE_DONE', requestId: start.requestId, text: 'late', stats })).toBe(next);
+  });
+});
+
+describe('clear', () => {
+  it('clears the conversation when ready', () => {
+    const start = generating();
+    const done = reducer(start, { type: 'GENERATE_DONE', requestId: start.requestId, text: 'ok', stats });
+    const cleared = reducer(done, { type: 'CLEAR' });
+    expect(cleared).toMatchObject({ status: 'ready', messages: [], lastStats: null });
+  });
+
+  it('is ignored while generating', () => {
+    const state = generating();
+    expect(reducer(state, { type: 'CLEAR' })).toBe(state);
+  });
+
+  it('keeps a load error visible', () => {
+    const failed = reducer(loading(), { type: 'LOAD_ERROR', loadId: 1, message: 'nope' });
+    expect(reducer(failed, { type: 'CLEAR' }).error).toBe('nope');
+    expect(reducer(failed, { type: 'DISMISS_ERROR' })).toBe(failed);
+  });
+});

@@ -1,0 +1,22 @@
+{
+  "name": "web-llm",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Chat with a small LLM running entirely in your browser (Transformers.js on CPU via WebAssembly).",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "4.4.0",
+    "onnxruntime-web": "1.31.1"
+  },
+  "devDependencies": {
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  }
+}

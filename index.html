@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0d1014" />
+    <meta name="description" content="Chat with a small LLM running entirely in your browser with Transformers.js, on the CPU via WebAssembly. Works in Chrome, Firefox and Safari." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>web-llm · in-browser chat</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <h1>web-llm</h1>
+          <p class="tagline">A small LLM running entirely in your browser</p>
+        </div>
+        <div class="badges">
+          <span id="status" class="badge status" data-status="idle" role="status" aria-live="polite">Not loaded</span>
+          <span id="runtime" class="badge" title="Runs on your CPU with single-threaded WebAssembly, using 4-bit quantized weights">WASM (CPU) · q4</span>
+        </div>
+      </header>
+
+      <section class="controls" aria-label="Model">
+        <div class="model-row">
+          <label class="field grow">
+            <span class="field-label">Model</span>
+            <select id="model"></select>
+          </label>
+          <button id="load" type="button" class="btn primary" disabled>Load model</button>
+        </div>
+
+        <details class="settings">
+          <summary>Settings</summary>
+          <div class="settings-body">
+            <label class="field">
+              <span class="field-label">System prompt</span>
+              <textarea id="system-prompt" rows="2" spellcheck="false"></textarea>
+            </label>
+            <div class="settings-row">
+              <label class="field">
+                <span class="field-label">Temperature <small>(0 = greedy)</small></span>
+                <input id="temperature" type="number" min="0" max="2" step="0.1" />
+              </label>
+              <label class="field">
+                <span class="field-label">Max new tokens</span>
+                <input id="max-tokens" type="number" min="16" max="2048" step="16" />
+              </label>
+            </div>
+          </div>
+        </details>
+
+        <div id="error" class="banner error" role="alert" hidden>
+          <div class="banner-text">
+            <strong id="error-title"></strong>
+            <span id="error-message"></span>
+          </div>
+          <div class="banner-actions">
+            <button id="error-retry" type="button" class="btn small">Retry</button>
+            <button id="error-dismiss" type="button" class="btn small ghost">Dismiss</button>
+          </div>
+        </div>
+
+        <div id="progress" class="progress" hidden>
+          <div class="progress-head">
+            <span id="progress-label">Downloading…</span>
+            <span id="progress-numbers"></span>
+          </div>
+          <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="progress-bar">
+            <div class="bar-fill" id="progress-fill"></div>
+          </div>
+          <ul id="progress-files" class="files"></ul>
+        </div>
+
+        <p class="cache-note">
+          Model files are downloaded once from the Hugging Face Hub and cached by your browser (Cache API), so later
+          visits load from disk. Inference runs on your CPU (WebAssembly), so replies take a moment. Nothing you type leaves this device.
+        </p>
+      </section>
+
+      <main id="messages" class="messages" aria-live="polite" aria-label="Conversation"></main>
+
+      <form id="composer" class="composer">
+        <textarea
+          id="input"
+          rows="1"
+          placeholder="Load a model to start chatting"
+          aria-label="Message"
+          disabled
+        ></textarea>
+        <div class="composer-actions">
+          <button id="clear" type="button" class="btn ghost" disabled title="Clear the conversation">Clear</button>
+          <button id="stop" type="button" class="btn danger" hidden>Stop</button>
+          <button id="send" type="submit" class="btn primary" disabled>Send</button>
+        </div>
+      </form>
+      <footer class="footnote">
+        <span id="stats"></span>
+        <span class="hint">Enter to send · Shift+Enter for a new line</span>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
