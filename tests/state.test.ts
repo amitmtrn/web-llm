@@ -11,8 +11,7 @@ import {
   type AppState,
 } from '../src/state';
 
-const MODEL = 'HuggingFaceTB/SmolLM2-135M-Instruct';
-const OTHER = 'HuggingFaceTB/SmolLM2-360M-Instruct';
+const MODEL = 'hebrew-gemma-270m';
 const run = (actions: Action[], from: AppState = initialState(MODEL)): AppState => actions.reduce(reducer, from);
 
 const loading = (): AppState => run([{ type: 'LOAD_START', modelId: MODEL }]);
@@ -30,15 +29,6 @@ describe('initial state', () => {
     expect(canClear(state)).toBe(false);
     expect(isBusy(state)).toBe(false);
     expect(statusLabel(state)).toBe('Not loaded');
-  });
-
-  it('changes the selected model while idle', () => {
-    expect(run([{ type: 'SELECT_MODEL', modelId: OTHER }]).modelId).toBe(OTHER);
-  });
-
-  it('ignores SELECT_MODEL once a model is loading or loaded', () => {
-    expect(reducer(loading(), { type: 'SELECT_MODEL', modelId: OTHER }).modelId).toBe(MODEL);
-    expect(reducer(ready(), { type: 'SELECT_MODEL', modelId: OTHER }).modelId).toBe(MODEL);
   });
 });
 
@@ -88,7 +78,7 @@ describe('loading', () => {
     expect(retry).toMatchObject({ status: 'loading', error: null, loadId: 2 });
   });
 
-  it('switching model from ready reloads and keeps the conversation', () => {
+  it('reloading from ready keeps the conversation', () => {
     const chatted = run(
       [
         { type: 'TOKEN', requestId: 2, text: 'hi' },
@@ -96,14 +86,14 @@ describe('loading', () => {
       ],
       generating(),
     );
-    const next = reducer(chatted, { type: 'LOAD_START', modelId: OTHER });
-    expect(next).toMatchObject({ status: 'loading', modelId: OTHER, loadId: 2 });
+    const next = reducer(chatted, { type: 'LOAD_START', modelId: MODEL });
+    expect(next).toMatchObject({ status: 'loading', modelId: MODEL, loadId: 2 });
     expect(next.messages).toHaveLength(2);
     expect(next.progress.files).toEqual([]);
   });
 
   it('a newer load supersedes an older one', () => {
-    const second = reducer(loading(), { type: 'LOAD_START', modelId: OTHER });
+    const second = reducer(loading(), { type: 'LOAD_START', modelId: MODEL });
     expect(second.loadId).toBe(2);
     expect(reducer(second, { type: 'LOAD_READY', loadId: 1 }).status).toBe('loading');
     expect(reducer(second, { type: 'LOAD_READY', loadId: 2 }).status).toBe('ready');
@@ -207,9 +197,9 @@ describe('generating', () => {
     expect(reducer(failed, { type: 'SEND', content: 'retry' })).toMatchObject({ status: 'generating', error: null });
   });
 
-  it('switching model mid-generation drops the empty placeholder and invalidates the request', () => {
+  it('reloading mid-generation drops the empty placeholder and invalidates the request', () => {
     const start = generating();
-    const next = reducer(start, { type: 'LOAD_START', modelId: OTHER });
+    const next = reducer(start, { type: 'LOAD_START', modelId: MODEL });
     expect(next.status).toBe('loading');
     expect(next.messages).toEqual([{ role: 'user', content: 'hello' }]);
     expect(reducer(next, { type: 'TOKEN', requestId: start.requestId, text: 'late' })).toBe(next);

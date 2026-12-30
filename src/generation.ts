@@ -1,0 +1,51 @@
+/**
+ * Generation settings tuned for the Hebrew Gemma 3 270M fine-tune.
+ * Pure logic. No DOM or transformers imports.
+ */
+import type { GenerationOptions } from './protocol';
+
+export const GENERATION_DEFAULTS = Object.freeze({
+  /** 0 = greedy decoding: deterministic, and the setting the model was verified with. */
+  temperature: 0,
+  maxNewTokens: 200,
+  /** Only used when sampling (temperature > 0). */
+  topP: 0.9,
+  /** Only used when sampling (temperature > 0). */
+  topK: 64,
+  /** 1.0 = off. Higher values make this model ramble and never stop. */
+  repetitionPenalty: 1.0,
+  /** Stops the loops a model this small falls into. 4 loops more, so 3. */
+  noRepeatNgramSize: 3,
+});
+
+export const TEMPERATURE_RANGE = Object.freeze({ min: 0, max: 2 });
+export const MAX_NEW_TOKENS_RANGE = Object.freeze({ min: 16, max: 2048 });
+
+export interface GenerationConfig {
+  max_new_tokens: number;
+  do_sample: boolean;
+  repetition_penalty: number;
+  no_repeat_ngram_size: number;
+  temperature?: number;
+  top_p?: number;
+  top_k?: number;
+}
+
+/**
+ * The generation arguments passed to the pipeline.
+ *
+ * `do_sample` is always explicit: the model's own generation_config.json says
+ * `do_sample: true`, so leaving it out would sample at temperature 1.
+ */
+export function generationConfig(options: GenerationOptions): GenerationConfig {
+  const sample = Number.isFinite(options.temperature) && options.temperature > 0;
+  return {
+    max_new_tokens: options.maxNewTokens,
+    do_sample: sample,
+    repetition_penalty: GENERATION_DEFAULTS.repetitionPenalty,
+    no_repeat_ngram_size: GENERATION_DEFAULTS.noRepeatNgramSize,
+    ...(sample
+      ? { temperature: options.temperature, top_p: GENERATION_DEFAULTS.topP, top_k: GENERATION_DEFAULTS.topK }
+      : {}),
+  };
+}

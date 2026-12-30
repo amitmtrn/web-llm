@@ -9,7 +9,10 @@
 export interface RuntimeConfig {
   /** ONNX Runtime Web execution provider. */
   readonly device: 'wasm';
-  /** Weight quantization; `q4` resolves to `onnx/model_q4.onnx` on the Hub. */
+  /**
+   * Which ONNX file to load: `q4` resolves to `onnx/model_q4.onnx`. It is only a file
+   * name here. The Hebrew model's weights in that file are 8-bit quantized, not 4-bit.
+   */
   readonly dtype: 'q4';
 }
 
@@ -21,12 +24,12 @@ export const RUNTIME: RuntimeConfig = Object.freeze({ device: 'wasm', dtype: 'q4
  */
 export const WASM_NUM_THREADS = 1;
 
-/** The ONNX weights file Transformers.js downloads for a dtype. */
+/** The ONNX graph file Transformers.js loads for a dtype. */
 export function onnxFileName(dtype: RuntimeConfig['dtype'] = RUNTIME.dtype): string {
   return `onnx/model_${dtype}.onnx`;
 }
 
-/** Short badge text, e.g. "WASM (CPU) · q4". */
-export function describeRuntime(config: RuntimeConfig = RUNTIME): string {
-  return `${config.device.toUpperCase()} (CPU) · ${config.dtype}`;
+/** Short badge text, e.g. "WASM (CPU) · 8-bit". Shows the real quantization, not the dtype name. */
+export function describeRuntime(quantization: string, config: RuntimeConfig = RUNTIME): string {
+  return `${config.device.toUpperCase()} (CPU) · ${quantization}`;
 }

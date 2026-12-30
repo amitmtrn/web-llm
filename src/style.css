@@ -146,6 +146,22 @@ body {
   font-size: 12px;
 }
 
+/* The fixed model name, shaped like the form controls next to it. */
+.model-name {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* An empty dir="auto" box is left-to-right; the Hebrew placeholder should still sit on the right. */
+#input[data-ready]:placeholder-shown {
+  direction: rtl;
+}
+
 select,
 textarea,
 input[type='number'] {

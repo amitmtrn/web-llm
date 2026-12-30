@@ -14,11 +14,12 @@ describe('runtime config', () => {
     expect(WASM_NUM_THREADS).toBe(1);
   });
 
-  it('downloads the q4 weights file', () => {
+  it('loads the model_q4.onnx file', () => {
     expect(onnxFileName()).toBe('onnx/model_q4.onnx');
   });
 
-  it('describes itself for the UI badge', () => {
-    expect(describeRuntime()).toBe('WASM (CPU) · q4');
+  it('shows the real quantization in the UI badge, not the dtype name', () => {
+    expect(describeRuntime('8-bit')).toBe('WASM (CPU) · 8-bit');
+    expect(describeRuntime('8-bit')).not.toContain('q4');
   });
 });

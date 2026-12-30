@@ -1,7 +1,8 @@
 import './style.css';
 
 import { buildChatMessages, DEFAULT_SYSTEM_PROMPT } from './chat';
-import { MODELS, modelOptionLabel, resolveModelId } from './models';
+import { GENERATION_DEFAULTS, MAX_NEW_TOKENS_RANGE, TEMPERATURE_RANGE } from './generation';
+import { MODEL, modelDescription } from './models';
 import { filePercent, formatBytes, overallProgress } from './progress';
 import type { GenerationOptions, UiToWorker, WorkerToUi } from './protocol';
 import { describeRuntime } from './runtime';
@@ -21,7 +22,7 @@ function el<T extends HTMLElement>(id: string): T {
 const dom = {
   status: el<HTMLSpanElement>('status'),
   runtime: el<HTMLSpanElement>('runtime'),
-  model: el<HTMLSelectElement>('model'),
+  model: el<HTMLDivElement>('model'),
   load: el<HTMLButtonElement>('load'),
   systemPrompt: el<HTMLTextAreaElement>('system-prompt'),
   temperature: el<HTMLInputElement>('temperature'),
@@ -75,20 +76,28 @@ function clampNumber(raw: string, min: number, max: number, fallback: number): n
   return raw.trim() !== '' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
 }
 
-const DEFAULT_TEMPERATURE = 0.7;
-const DEFAULT_MAX_TOKENS = 512;
+// These keys are specific to the Hebrew model, so values saved for the earlier English
+// models (a system prompt, temperature 0.7, 512 tokens) are not carried over to it.
+const KEY_SYSTEM_PROMPT = `${MODEL.id}:systemPrompt`;
+const KEY_TEMPERATURE = `${MODEL.id}:temperature`;
+const KEY_MAX_TOKENS = `${MODEL.id}:maxTokens`;
 
-dom.systemPrompt.value = loadSetting('systemPrompt') ?? DEFAULT_SYSTEM_PROMPT;
-dom.temperature.value = String(clampNumber(loadSetting('temperature') ?? '', 0, 2, DEFAULT_TEMPERATURE));
-dom.maxTokens.value = String(clampNumber(loadSetting('maxTokens') ?? '', 16, 2048, DEFAULT_MAX_TOKENS));
-dom.systemPrompt.addEventListener('change', () => saveSetting('systemPrompt', dom.systemPrompt.value));
-dom.temperature.addEventListener('change', () => saveSetting('temperature', dom.temperature.value));
-dom.maxTokens.addEventListener('change', () => saveSetting('maxTokens', dom.maxTokens.value));
+const readTemperature = (raw: string): number =>
+  clampNumber(raw, TEMPERATURE_RANGE.min, TEMPERATURE_RANGE.max, GENERATION_DEFAULTS.temperature);
+const readMaxTokens = (raw: string): number =>
+  Math.round(clampNumber(raw, MAX_NEW_TOKENS_RANGE.min, MAX_NEW_TOKENS_RANGE.max, GENERATION_DEFAULTS.maxNewTokens));
+
+dom.systemPrompt.value = loadSetting(KEY_SYSTEM_PROMPT) ?? DEFAULT_SYSTEM_PROMPT;
+dom.temperature.value = String(readTemperature(loadSetting(KEY_TEMPERATURE) ?? ''));
+dom.maxTokens.value = String(readMaxTokens(loadSetting(KEY_MAX_TOKENS) ?? ''));
+dom.systemPrompt.addEventListener('change', () => saveSetting(KEY_SYSTEM_PROMPT, dom.systemPrompt.value));
+dom.temperature.addEventListener('change', () => saveSetting(KEY_TEMPERATURE, dom.temperature.value));
+dom.maxTokens.addEventListener('change', () => saveSetting(KEY_MAX_TOKENS, dom.maxTokens.value));
 
 function generationOptions(): GenerationOptions {
   return {
-    temperature: clampNumber(dom.temperature.value, 0, 2, DEFAULT_TEMPERATURE),
-    maxNewTokens: Math.round(clampNumber(dom.maxTokens.value, 16, 2048, DEFAULT_MAX_TOKENS)),
+    temperature: readTemperature(dom.temperature.value),
+    maxNewTokens: readMaxTokens(dom.maxTokens.value),
   };
 }
 
@@ -96,7 +105,7 @@ function generationOptions(): GenerationOptions {
 // State
 // ---------------------------------------------------------------------------
 
-let state: AppState = initialState(resolveModelId(loadSetting('model')));
+let state: AppState = initialState(MODEL.id);
 let renderQueued = false;
 
 function scheduleRender(): void {
@@ -197,16 +206,16 @@ function handleWorkerMessage(message: WorkerToUi): void {
   }
 }
 
-function startLoad(modelId: string): void {
+function startLoad(): void {
+  const modelId = MODEL.id;
   if (state.status === 'loading') {
     // A download in flight cannot be cancelled, so drop the whole worker (and with
     // it any half-loaded model) rather than waiting for it to finish.
     worker.terminate();
     worker = createWorker();
   }
-  saveSetting('model', modelId);
   dispatch({ type: 'LOAD_START', modelId });
-  // Otherwise the worker disposes the previous model itself before loading the new one.
+  // Otherwise the worker disposes the loaded model itself before loading it again.
   send({ type: 'load', loadId: state.loadId, modelId });
 }
 
@@ -230,19 +239,8 @@ function submit(): void {
 // Events
 // ---------------------------------------------------------------------------
 
-dom.model.addEventListener('change', () => {
-  const modelId = resolveModelId(dom.model.value);
-  if (state.status === 'idle' || state.status === 'error') {
-    // Nothing loaded yet: just remember the choice; "Load model" starts the download.
-    saveSetting('model', modelId);
-    dispatch({ type: 'SELECT_MODEL', modelId });
-  } else {
-    startLoad(modelId);
-  }
-});
-
-dom.load.addEventListener('click', () => startLoad(state.modelId));
-dom.errorRetry.addEventListener('click', () => startLoad(state.modelId));
+dom.load.addEventListener('click', () => startLoad());
+dom.errorRetry.addEventListener('click', () => startLoad());
 dom.errorDismiss.addEventListener('click', () => dispatch({ type: 'DISMISS_ERROR' }));
 dom.stop.addEventListener('click', () => send({ type: 'stop' }));
 dom.clear.addEventListener('click', () => {
@@ -298,23 +296,12 @@ function friendlyError(message: string): string {
     return `${message} — the model files could not be downloaded. Check your connection and try again.`;
   }
   if (/out of memory|allocation|std::bad_alloc|error code \d+|aborted\(\)/i.test(message)) {
-    return `${message} — the device may be out of memory. Try a smaller model.`;
+    return `${message} — the device may be out of memory. Close other tabs and try again.`;
   }
   return message;
 }
 
-function renderModelPicker(): void {
-  if (dom.model.options.length !== MODELS.length) {
-    dom.model.replaceChildren(...MODELS.map((m) => new Option('', m.id)));
-  }
-  MODELS.forEach((model, i) => {
-    const option = dom.model.options[i]!;
-    const label = modelOptionLabel(model);
-    if (option.text !== label) option.text = label;
-  });
-  if (dom.model.value !== state.modelId) dom.model.value = state.modelId;
-  dom.model.disabled = state.status === 'generating';
-
+function renderLoadButton(): void {
   const loaded = state.status === 'ready' || state.status === 'generating';
   dom.load.textContent = state.status === 'loading' ? 'Loading…' : loaded ? 'Reload' : 'Load model';
   dom.load.disabled = state.status === 'loading' || state.status === 'generating';
@@ -379,13 +366,13 @@ function renderBanners(): void {
 function emptyStateText(): string {
   switch (state.status) {
     case 'idle':
-      return 'Pick a model and press “Load model”. It downloads once, then runs on your CPU, fully on this device.';
+      return `Press “Load model” to get the Hebrew model. It downloads once (~${MODEL.sizeMB} MB), then runs on your CPU, fully on this device.`;
     case 'loading':
       return 'Getting the model ready…';
     case 'error':
       return 'The model is not loaded.';
     default:
-      return 'Model ready. Say hello!';
+      return 'המודל מוכן. כתבו לו משהו בעברית!';
   }
 }
 
@@ -452,6 +439,7 @@ function renderMessages(): void {
     if (!empty || container.children.length !== 1) {
       empty = document.createElement('p');
       empty.className = 'empty';
+      empty.dir = 'auto';
       container.replaceChildren(empty);
     }
     empty.textContent = emptyStateText();
@@ -474,8 +462,9 @@ function renderMessages(): void {
     if (!text) {
       text = document.createElement('div');
       text.className = 'msg-text';
-      // Hebrew replies read right-to-left, English ones left-to-right.
+      // Hebrew text reads right-to-left, English left-to-right.
       text.dir = 'auto';
+      text.lang = 'he';
       bubble.prepend(text);
     }
     // Model output is always rendered as plain text, never as HTML.
@@ -499,8 +488,10 @@ function renderComposer(): void {
     state.status === 'loading'
       ? 'Loading model…'
       : sendable || generating
-        ? 'Message the model…'
-        : 'Load a model to start chatting';
+        ? 'כתבו הודעה בעברית…'
+        : 'Load the model to start chatting';
+  // Only the Hebrew placeholder is right-aligned (see style.css).
+  dom.input.toggleAttribute('data-ready', sendable || generating);
   dom.send.disabled = !sendable || dom.input.value.trim() === '';
   dom.send.hidden = generating;
   dom.stop.hidden = !generating;
@@ -523,7 +514,7 @@ function renderStatus(): void {
 
 function render(): void {
   renderStatus();
-  renderModelPicker();
+  renderLoadButton();
   renderBanners();
   renderProgress();
   renderMessages();
@@ -537,5 +528,7 @@ function render(): void {
 // Debug aid for automated checks: drive the app state without a loaded model.
 (window as unknown as { __webLlmDebug?: unknown }).__webLlmDebug = { dispatch, getState: () => state };
 
-dom.runtime.textContent = describeRuntime();
+dom.runtime.textContent = describeRuntime(MODEL.quantization);
+dom.model.textContent = modelDescription();
+dom.model.title = `Served from this site: ${MODEL.id}`;
 render();

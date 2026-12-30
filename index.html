@@ -5,29 +5,31 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#0d1014" />
-    <meta name="description" content="Chat with a small LLM running entirely in your browser with Transformers.js, on the CPU via WebAssembly. Works in Chrome, Firefox and Safari." />
+    <meta name="description" content="Chat in Hebrew with a fine-tuned Gemma 3 270M running entirely in your browser with Transformers.js, on the CPU via WebAssembly. Works in Chrome, Firefox and Safari." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>web-llm · in-browser chat</title>
+    <title>Hebrew Gemma 3 270M · צ'אט בעברית בדפדפן</title>
   </head>
   <body>
     <div id="app">
       <header class="topbar">
         <div class="brand">
-          <h1>web-llm</h1>
-          <p class="tagline">A small LLM running entirely in your browser</p>
+          <h1>Hebrew Gemma 3 270M</h1>
+          <p class="tagline">
+            <span lang="he" dir="rtl">צ'אט בעברית שרץ כולו בדפדפן</span> · a small Hebrew LLM running entirely in your browser
+          </p>
         </div>
         <div class="badges">
           <span id="status" class="badge status" data-status="idle" role="status" aria-live="polite">Not loaded</span>
-          <span id="runtime" class="badge" title="Runs on your CPU with single-threaded WebAssembly, using 4-bit quantized weights">WASM (CPU) · q4</span>
+          <span id="runtime" class="badge" title="Runs on your CPU with single-threaded WebAssembly, using 8-bit quantized weights">WASM (CPU) · 8-bit</span>
         </div>
       </header>
 
       <section class="controls" aria-label="Model">
         <div class="model-row">
-          <label class="field grow">
+          <div class="field grow">
             <span class="field-label">Model</span>
-            <select id="model"></select>
-          </label>
+            <div id="model" class="model-name"></div>
+          </div>
           <button id="load" type="button" class="btn primary" disabled>Load model</button>
         </div>
 
@@ -35,8 +37,8 @@
           <summary>Settings</summary>
           <div class="settings-body">
             <label class="field">
-              <span class="field-label">System prompt</span>
-              <textarea id="system-prompt" rows="2" spellcheck="false"></textarea>
+              <span class="field-label">System prompt <small>(optional; the model was trained without one)</small></span>
+              <textarea id="system-prompt" rows="2" spellcheck="false" dir="auto" placeholder="None"></textarea>
             </label>
             <div class="settings-row">
               <label class="field">
@@ -81,8 +83,9 @@
         </div>
 
         <p class="cache-note">
-          Model files are downloaded once from the Hugging Face Hub and cached by your browser (Cache API), so later
+          The model files (~364 MB) are downloaded once from this site and cached by your browser (Cache API), so later
           visits load from disk. Inference runs on your CPU (WebAssembly), so replies take a moment. Nothing you type leaves this device.
+          This is a tiny model: its Hebrew is fluent, its facts are often wrong.
         </p>
       </section>
 
@@ -92,7 +95,9 @@
         <textarea
           id="input"
           rows="1"
-          placeholder="Load a model to start chatting"
+          dir="auto"
+          lang="he"
+          placeholder="Load the model to start chatting"
           aria-label="Message"
           disabled
         ></textarea>

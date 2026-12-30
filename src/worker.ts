@@ -19,6 +19,9 @@ import ortMjsUrl from 'onnxruntime-web/ort-wasm-simd-threaded.mjs?url';
 import ortWasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
 
 import { extractGeneratedText } from './chat';
+import { generationConfig } from './generation';
+import { localModelPath, MODEL } from './models';
+import { reuseProbeResponses, type FetchLike } from './probeFetch';
 import type { UiToWorker, WorkerToUi } from './protocol';
 import { RUNTIME, WASM_NUM_THREADS } from './runtime';
 
@@ -30,10 +33,18 @@ interface WorkerScope {
 const ctx = self as unknown as WorkerScope;
 const post = (message: WorkerToUi): void => ctx.postMessage(message);
 
-// Models always come from the Hugging Face Hub; downloaded files are stored by
-// Transformers.js in the browser Cache API.
-env.allowLocalModels = false;
-env.allowRemoteModels = true;
+// The model is served from this site itself (GitHub Pages, same origin):
+// <base>models/hebrew-gemma-270m/…, e.g. /web-llm/models/hebrew-gemma-270m/onnx/model_q4.onnx.
+// Nothing is fetched from the Hugging Face Hub. Transformers.js still stores the fetched
+// files in the browser Cache API, so later visits load from disk.
+env.allowLocalModels = true;
+env.allowRemoteModels = false;
+env.localModelPath = localModelPath(import.meta.env.BASE_URL, ctx.location.href);
+// Transformers.js asks for every local file twice (once for its size, once for its content);
+// let the second request reuse the first response instead of downloading the chunk again.
+const modelsUrl = new URL(env.localModelPath, ctx.location.href).href;
+const isModelFile = (url: string): boolean => new URL(url, ctx.location.href).href.startsWith(modelsUrl);
+env.fetch = reuseProbeResponses(env.fetch as FetchLike, isModelFile);
 
 const onnxWasm = env.backends.onnx?.wasm;
 if (onnxWasm) {
@@ -48,7 +59,7 @@ if (onnxWasm) {
 
 let generator: TextGenerationPipeline | null = null;
 const stopping = new InterruptableStoppingCriteria();
-/** Whether the generation in flight was asked to stop (by the user or a model switch). */
+/** Whether the generation in flight was asked to stop (by the user or a reload). */
 let stopRequested = false;
 /** Bumped on every load request so a superseded load can bail out early. */
 let latestLoadId = 0;
@@ -131,6 +142,11 @@ async function handleLoad(message: Extract<UiToWorker, { type: 'load' }>): Promi
   const { loadId, modelId } = message;
   await disposeGenerator();
 
+  if (modelId !== MODEL.id) {
+    post({ type: 'error', phase: 'load', loadId, message: `Unknown model "${modelId}".` });
+    return;
+  }
+
   if (loadId !== latestLoadId) return; // superseded by a newer load
   try {
     const loaded = await createGenerator(modelId, loadId);
@@ -173,12 +189,8 @@ async function handleGenerate(message: Extract<UiToWorker, { type: 'generate' }>
   });
 
   try {
-    const sample = options.temperature > 0;
     const output = await generator(messages, {
-      max_new_tokens: options.maxNewTokens,
-      do_sample: sample,
-      ...(sample ? { temperature: options.temperature, top_p: 0.9 } : {}),
-      repetition_penalty: 1.1,
+      ...generationConfig(options),
       streamer,
       stopping_criteria: stopping,
     });
@@ -208,7 +220,7 @@ ctx.addEventListener('message', (event) => {
       break;
     case 'load':
       latestLoadId = message.loadId;
-      // A model switch cancels any generation still running on the old model.
+      // A reload cancels any generation still running.
       stopRequested = true;
       stopping.interrupt();
       enqueue(() => handleLoad(message));

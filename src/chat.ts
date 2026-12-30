@@ -7,7 +7,11 @@ export interface ChatMessage {
   content: string;
 }
 
-export const DEFAULT_SYSTEM_PROMPT = 'You are a helpful assistant.';
+/**
+ * Empty on purpose: the Hebrew model was fine-tuned on plain user / assistant turns, so
+ * by default no system message is sent. The user can still set one in Settings.
+ */
+export const DEFAULT_SYSTEM_PROMPT = '';
 
 export interface BuildOptions {
   /** Max number of history messages (excluding the system prompt) to send. */

@@ -12,7 +12,7 @@ export interface GenerationStats {
 
 export interface AppState {
   status: Status;
-  /** The model selected in the picker (being loaded / loaded). */
+  /** The model being loaded / loaded. */
   modelId: string;
   messages: ChatMessage[];
   progress: ProgressState;
@@ -26,7 +26,6 @@ export interface AppState {
 }
 
 export type Action =
-  | { type: 'SELECT_MODEL'; modelId: string }
   | { type: 'LOAD_START'; modelId: string }
   | { type: 'LOAD_PROGRESS'; loadId: number; event: FileProgressEvent }
   | { type: 'LOAD_READY'; loadId: number }
@@ -65,11 +64,6 @@ function withLastAssistant(messages: ChatMessage[], update: (content: string) =>
 
 export function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
-    case 'SELECT_MODEL':
-      // Only a plain selection change; loading is a separate LOAD_START.
-      if (state.status !== 'idle' && state.status !== 'error') return state;
-      return { ...state, modelId: action.modelId };
-
     case 'LOAD_START':
       // Allowed from every state: it supersedes any load or generation in flight.
       return {
@@ -81,7 +75,7 @@ export function reducer(state: AppState, action: Action): AppState {
         error: null,
         lastStats: null,
         loadId: state.loadId + 1,
-        // Invalidate any generation still streaming from the previous model.
+          // Invalidate any generation still streaming from before the reload.
         requestId: state.requestId + 1,
       };
 

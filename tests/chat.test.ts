@@ -11,10 +11,15 @@ const u = (content: string): ChatMessage => ({ role: 'user', content });
 const a = (content: string): ChatMessage => ({ role: 'assistant', content });
 
 describe('buildChatMessages', () => {
-  it('prepends the system prompt', () => {
-    expect(buildChatMessages(DEFAULT_SYSTEM_PROMPT, [u('hi')])).toEqual([
-      { role: 'system', content: 'You are a helpful assistant.' },
-      { role: 'user', content: 'hi' },
+  it('sends no system message by default (the Hebrew model was trained on plain user turns)', () => {
+    expect(DEFAULT_SYSTEM_PROMPT).toBe('');
+    expect(buildChatMessages(DEFAULT_SYSTEM_PROMPT, [u('שלום')])).toEqual([{ role: 'user', content: 'שלום' }]);
+  });
+
+  it('prepends a system prompt the user set', () => {
+    expect(buildChatMessages('ענה בקצרה.', [u('שלום')])).toEqual([
+      { role: 'system', content: 'ענה בקצרה.' },
+      { role: 'user', content: 'שלום' },
     ]);
   });
 

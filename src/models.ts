@@ -1,44 +1,74 @@
-export interface ModelOption {
-  id: string;
-  label: string;
-  /** Approximate download size in MB of the q4 ONNX weights (onnx/model_q4.onnx). */
-  sizeMB: number;
-  /** Optional caveat shown in the picker. */
-  note?: string;
+/**
+ * The one and only chat model: Amit's fine-tuned Hebrew Gemma 3 270M.
+ * Pure constants and helpers. No DOM or transformers imports.
+ *
+ * The exported model is committed to this repository under
+ * `public/models/hebrew-gemma-270m/` and served by GitHub Pages from the same origin
+ * as the app. Nothing is downloaded from the Hugging Face Hub.
+ */
+
+export interface ModelInfo {
+  /** Folder name under `models/`; also the id passed to Transformers.js. */
+  readonly id: string;
+  readonly label: string;
+  /** How the weights are really quantized (the ONNX file name says q4, the weights are int8). */
+  readonly quantization: string;
+  /** Total download size in MB (weights + tokenizer + configs). */
+  readonly sizeMB: number;
+  /** Number of external-data chunks next to `onnx/model_q4.onnx`. */
+  readonly dataChunks: number;
 }
 
-/** Smallest (fastest on CPU) first. Every entry must publish `onnx/model_q4.onnx`. */
-export const MODELS: readonly ModelOption[] = [
-  {
-    id: 'HuggingFaceTB/SmolLM2-135M-Instruct',
-    label: 'SmolLM2 135M Instruct',
-    sizeMB: 182,
-  },
-  {
-    id: 'HuggingFaceTB/SmolLM2-360M-Instruct',
-    label: 'SmolLM2 360M Instruct',
-    sizeMB: 388,
-  },
-  {
-    id: 'onnx-community/Qwen2.5-0.5B-Instruct',
-    label: 'Qwen2.5 0.5B Instruct',
-    sizeMB: 786,
-    note: 'slower, larger download',
-  },
-];
+export const MODEL: ModelInfo = Object.freeze({
+  id: 'hebrew-gemma-270m',
+  label: 'Hebrew Gemma 3 270M',
+  quantization: '8-bit',
+  sizeMB: 364,
+  dataChunks: 4,
+});
 
-export const DEFAULT_MODEL_ID = 'HuggingFaceTB/SmolLM2-135M-Instruct';
+/** Site-relative folder that holds one sub-folder per model. */
+export const MODELS_DIR = 'models/';
 
-export function findModel(id: string | null | undefined): ModelOption | undefined {
-  return MODELS.find((m) => m.id === id);
+/** e.g. "Hebrew Gemma 3 270M (8-bit)". */
+export function modelLabel(model: ModelInfo = MODEL): string {
+  return `${model.label} (${model.quantization})`;
 }
 
-/** Returns `id` if it is a known model, otherwise the default model id. */
-export function resolveModelId(id: string | null | undefined): string {
-  return findModel(id)?.id ?? DEFAULT_MODEL_ID;
+/** e.g. "Hebrew Gemma 3 270M (8-bit, ~364 MB)". */
+export function modelDescription(model: ModelInfo = MODEL): string {
+  return `${model.label} (${model.quantization}, ~${model.sizeMB} MB)`;
 }
 
-/** e.g. "Qwen2.5 0.5B Instruct (q4, ~786 MB · slower, larger download)". */
-export function modelOptionLabel(model: ModelOption): string {
-  return `${model.label} (q4, ~${model.sizeMB} MB${model.note ? ` · ${model.note}` : ''})`;
+/**
+ * Root-relative path of the models folder on this site, for `env.localModelPath`:
+ * `/web-llm/models/` in dev, preview and on GitHub Pages.
+ *
+ * It must stay a path, not an absolute `https://…` URL: Transformers.js 4.4.0 only looks
+ * for a local file when the local path is not a URL, so with an absolute URL it reports
+ * the tokenizer as missing and refuses to load. `fetch()` resolves the path against the
+ * worker's own origin.
+ *
+ * @param baseUrl Vite's `import.meta.env.BASE_URL` (`/web-llm/`).
+ * @param locationHref The page or worker URL, used to resolve a relative `baseUrl`.
+ */
+export function localModelPath(baseUrl: string, locationHref: string): string {
+  const base = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+  return new URL(base + MODELS_DIR, locationHref).pathname;
+}
+
+/** Site path of one model file, e.g. `/web-llm/models/hebrew-gemma-270m/config.json`. */
+export function modelFilePath(modelsPath: string, file: string, model: ModelInfo = MODEL): string {
+  return `${modelsPath}${model.id}/${file}`;
+}
+
+/**
+ * The ONNX files of a model, relative to its folder: the graph plus its external-data
+ * chunks (`_data`, `_data_1`, …), as Transformers.js names them for
+ * `use_external_data_format: <chunks>`.
+ */
+export function onnxFiles(onnxFile: string, model: ModelInfo = MODEL): string[] {
+  const files = [onnxFile];
+  for (let i = 0; i < model.dataChunks; i++) files.push(`${onnxFile}_data${i === 0 ? '' : `_${i}`}`);
+  return files;
 }
