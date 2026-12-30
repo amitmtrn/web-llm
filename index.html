@@ -48,6 +48,13 @@
                 <input id="max-tokens" type="number" min="16" max="2048" step="16" />
               </label>
             </div>
+            <label class="field" id="tts-voice-field" hidden>
+              <span class="field-label">Read-aloud voice <small>(🔊 on a reply)</small></span>
+              <select id="tts-voice">
+                <option value="model">Hebrew voice model, on this device (downloads ~98 MB once)</option>
+                <option value="system">System voice (your browser's Hebrew voice)</option>
+              </select>
+            </label>
           </div>
         </details>
 

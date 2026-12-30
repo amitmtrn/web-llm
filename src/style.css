@@ -251,6 +251,7 @@ summary:focus-visible {
 }
 
 .banner[hidden],
+.field[hidden],
 .progress[hidden],
 .btn[hidden] {
   display: none;
@@ -365,8 +366,11 @@ summary:focus-visible {
   max-width: 85%;
   padding: 9px 13px;
   border-radius: var(--radius);
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.msg-text {
+  white-space: pre-wrap;
 }
 
 .msg.user {
@@ -382,10 +386,58 @@ summary:focus-visible {
   background: var(--surface);
 }
 
-.msg.pending::after {
+.msg.pending .msg-text::after {
   content: '▍';
   color: var(--accent);
   animation: pulse 1s steps(2) infinite;
+}
+
+.msg-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  /* The button row stays left-to-right even under a right-to-left (Hebrew) reply. */
+  direction: ltr;
+}
+
+.speak {
+  flex-shrink: 0;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.speak:hover {
+  border-color: var(--muted);
+}
+
+.speak.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.speak[data-phase='downloading'],
+.speak[data-phase='initializing'],
+.speak[data-phase='synthesizing'] {
+  animation: pulse 1s ease-in-out infinite;
+}
+
+.speak-status {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.speak-status.error {
+  color: var(--danger);
 }
 
 .composer {

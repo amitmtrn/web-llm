@@ -6,6 +6,7 @@ import { filePercent, formatBytes, overallProgress } from './progress';
 import type { GenerationOptions, UiToWorker, WorkerToUi } from './protocol';
 import { describeRuntime } from './runtime';
 import { canClear, canSend, canStop, initialState, reducer, statusLabel, type Action, type AppState } from './state';
+import { hebrewSystemVoice, TtsController, type TtsEngine } from './tts/controller';
 
 // ---------------------------------------------------------------------------
 // DOM
@@ -25,6 +26,8 @@ const dom = {
   systemPrompt: el<HTMLTextAreaElement>('system-prompt'),
   temperature: el<HTMLInputElement>('temperature'),
   maxTokens: el<HTMLInputElement>('max-tokens'),
+  ttsVoiceField: el<HTMLLabelElement>('tts-voice-field'),
+  ttsVoice: el<HTMLSelectElement>('tts-voice'),
   error: el<HTMLDivElement>('error'),
   errorTitle: el<HTMLElement>('error-title'),
   errorMessage: el<HTMLSpanElement>('error-message'),
@@ -96,18 +99,48 @@ function generationOptions(): GenerationOptions {
 let state: AppState = initialState(resolveModelId(loadSetting('model')));
 let renderQueued = false;
 
+function scheduleRender(): void {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => {
+    renderQueued = false;
+    render();
+  });
+}
+
 function dispatch(action: Action): void {
   const next = reducer(state, action);
   if (next === state) return;
   state = next;
-  if (!renderQueued) {
-    renderQueued = true;
-    requestAnimationFrame(() => {
-      renderQueued = false;
-      render();
-    });
-  }
+  scheduleRender();
 }
+
+// ---------------------------------------------------------------------------
+// Text-to-speech
+// ---------------------------------------------------------------------------
+
+// Nothing is downloaded and no worker starts until a speaker button is first clicked.
+const tts = new TtsController(scheduleRender);
+
+function ttsEngine(): TtsEngine {
+  return dom.ttsVoice.value === 'system' && hebrewSystemVoice() ? 'system' : 'model';
+}
+
+/** The system-voice option only appears when the browser really has a Hebrew voice. */
+function refreshSystemVoiceOption(): void {
+  const available = hebrewSystemVoice() !== null;
+  dom.ttsVoiceField.hidden = !available;
+  dom.ttsVoice.value = available && loadSetting('ttsVoice') === 'system' ? 'system' : 'model';
+}
+refreshSystemVoiceOption();
+if (typeof speechSynthesis !== 'undefined') {
+  // Voices load asynchronously in most browsers.
+  speechSynthesis.addEventListener?.('voiceschanged', refreshSystemVoiceOption);
+}
+dom.ttsVoice.addEventListener('change', () => {
+  tts.stop();
+  saveSetting('ttsVoice', dom.ttsVoice.value);
+});
 
 // ---------------------------------------------------------------------------
 // Worker
@@ -213,6 +246,7 @@ dom.errorRetry.addEventListener('click', () => startLoad(state.modelId));
 dom.errorDismiss.addEventListener('click', () => dispatch({ type: 'DISMISS_ERROR' }));
 dom.stop.addEventListener('click', () => send({ type: 'stop' }));
 dom.clear.addEventListener('click', () => {
+  tts.stop();
   dispatch({ type: 'CLEAR' });
   dom.input.focus();
 });
@@ -237,6 +271,16 @@ function autosizeInput(): void {
 dom.input.addEventListener('input', () => {
   autosizeInput();
   dom.send.disabled = !canSend(state) || dom.input.value.trim() === '';
+});
+
+// One listener for every speaker button: play / stop the message it belongs to.
+dom.messages.addEventListener('click', (event) => {
+  const button = (event.target as Element).closest<HTMLButtonElement>('button.speak');
+  if (!button) return;
+  const index = Number(button.dataset.index);
+  const message = state.messages[index];
+  // Runs inside the click, so the AudioContext may start (Safari / iOS autoplay rules).
+  if (message && message.role === 'assistant') tts.toggle(index, message.content, ttsEngine());
 });
 
 let stickToBottom = true;
@@ -345,6 +389,60 @@ function emptyStateText(): string {
   }
 }
 
+function speakStatusText(): string {
+  const { phase, progress } = tts.view;
+  switch (phase) {
+    case 'downloading':
+      return progress && progress.total > 0
+        ? `Downloading voice… ${progress.percent.toFixed(0)}% · ${formatBytes(progress.loaded)} / ${formatBytes(progress.total)}`
+        : 'Preparing voice…';
+    case 'initializing':
+      return 'Loading voice…';
+    case 'synthesizing':
+      return 'Synthesizing…';
+    default:
+      return '';
+  }
+}
+
+function renderSpeakTools(bubble: HTMLDivElement, index: number, speakable: boolean): void {
+  let tools = bubble.querySelector<HTMLDivElement>(':scope > .msg-tools');
+  if (!speakable) {
+    tools?.remove();
+    return;
+  }
+  if (!tools) {
+    tools = document.createElement('div');
+    tools.className = 'msg-tools';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'speak';
+    const status = document.createElement('span');
+    status.className = 'speak-status';
+    status.setAttribute('role', 'status');
+    tools.append(button, status);
+    bubble.append(tools);
+  }
+  const [button, status] = tools.children as unknown as [HTMLButtonElement, HTMLSpanElement];
+  button.dataset.index = String(index);
+
+  const active = tts.isActive(index);
+  const icon = active ? '⏹' : '🔊';
+  if (button.textContent !== icon) button.textContent = icon;
+  const label = active ? 'Stop reading' : 'Read aloud';
+  if (button.title !== label) {
+    button.title = label;
+    button.setAttribute('aria-label', label);
+  }
+  button.classList.toggle('active', active);
+  button.dataset.phase = active ? tts.view.phase : 'idle';
+
+  const error = tts.view.error?.key === index ? tts.view.error.message : null;
+  const statusText = active ? speakStatusText() : error !== null ? `⚠ ${error}` : '';
+  if (status.textContent !== statusText) status.textContent = statusText;
+  status.classList.toggle('error', !active && error !== null);
+}
+
 function renderMessages(): void {
   const { messages } = state;
   const container = dom.messages;
@@ -371,8 +469,21 @@ function renderMessages(): void {
     const pending = state.status === 'generating' && i === messages.length - 1 && message.role === 'assistant';
     const className = `msg ${message.role}${pending ? ' pending' : ''}`;
     if (bubble.className !== className) bubble.className = className;
+
+    let text = bubble.querySelector<HTMLDivElement>(':scope > .msg-text');
+    if (!text) {
+      text = document.createElement('div');
+      text.className = 'msg-text';
+      // Hebrew replies read right-to-left, English ones left-to-right.
+      text.dir = 'auto';
+      bubble.prepend(text);
+    }
     // Model output is always rendered as plain text, never as HTML.
-    if (bubble.textContent !== message.content) bubble.textContent = message.content;
+    if (text.textContent !== message.content) text.textContent = message.content;
+
+    // A finished reply gets a speaker button; a reply still streaming does not.
+    const speakable = message.role === 'assistant' && !pending && message.content.trim() !== '';
+    renderSpeakTools(bubble, i, speakable);
   });
 
   if (stickToBottom) container.scrollTop = container.scrollHeight;
@@ -422,6 +533,9 @@ function render(): void {
 // ---------------------------------------------------------------------------
 // Startup
 // ---------------------------------------------------------------------------
+
+// Debug aid for automated checks: drive the app state without a loaded model.
+(window as unknown as { __webLlmDebug?: unknown }).__webLlmDebug = { dispatch, getState: () => state };
 
 dom.runtime.textContent = describeRuntime();
 render();
