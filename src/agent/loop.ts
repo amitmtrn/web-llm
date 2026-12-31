@@ -154,6 +154,8 @@ export async function runAgentTurn(options: AgentTurnOptions): Promise<AgentTurn
   let totalTokens = 0;
   let generationMs = 0;
   let toolCallErrorFedBack = false;
+  /** The error string that was fed back to the model, so the final answer can be checked for it. */
+  let fedBackToolCallError: string | null = null;
   /** The answer text handed to `onAnswerToken` so far. */
   let sent = '';
 
@@ -270,11 +272,16 @@ export async function runAgentTurn(options: AgentTurnOptions): Promise<AgentTurn
       // The model gets one chance to correct a broken call; a second one ends the turn.
       if (toolCallErrorFedBack || step === maxSteps) return finish('tool_call_error', TOOL_CALL_ERROR_NOTE);
       toolCallErrorFedBack = true;
+      fedBackToolCallError = parsed.toolCallError;
       messages.push({ role: 'assistant', content: raw }, { role: 'user', content: entry.toolResponse });
       continue;
     }
 
     if (parsed.answer === '') return finish('no_answer', NO_ANSWER_NOTE, { thought: parsed.thought, raw: '' });
+    // If the model echoed the internal error that was fed back, show the user note instead.
+    if (fedBackToolCallError !== null && parsed.answer.includes(fedBackToolCallError)) {
+      return finish('tool_call_error', TOOL_CALL_ERROR_NOTE, { thought: parsed.thought, raw: '' });
+    }
     return finish('answer', parsed.answer, { thought: parsed.thought, raw });
   }
 

@@ -359,6 +359,15 @@ describe('runAgentTurn: broken tool calls', () => {
     expect(await h.run()).toMatchObject({ answer: TOOL_CALL_ERROR_NOTE, stopReason: 'tool_call_error' });
     expect(h.seen).toHaveLength(2);
   });
+
+  it('replaces the answer with TOOL_CALL_ERROR_NOTE when it echoes the fed-back error', async () => {
+    // After receiving "Invalid JSON in tool call" as a tool_response, the model repeats it in its answer.
+    const echoAnswer = answer('התשובה היא Invalid JSON in tool call.');
+    const h = harness([broken, echoAnswer]);
+    const result = await h.run();
+    expect(result).toMatchObject({ answer: TOOL_CALL_ERROR_NOTE, stopReason: 'tool_call_error' });
+    expect(h.shown()).toBe(TOOL_CALL_ERROR_NOTE);
+  });
 });
 
 describe('runAgentTurn: no answer', () => {

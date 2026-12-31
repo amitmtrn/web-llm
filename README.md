@@ -29,7 +29,7 @@ Chosen for these models (`src/generation.ts`):
 | Setting | Default | Notes |
 | --- | --- | --- |
 | Decoding | greedy (`do_sample: false`) | passed explicitly, so the model's own `generation_config.json` cannot switch sampling on |
-| `repetition_penalty` | 1.1 | stops repetition loops without making the model ramble |
+| `repetition_penalty` | 1.1 (Chat), 1.0 (Agent) | Chat: stops repetition loops. Agent: 1.0 (disabled) so the model copies tool-call JSON and results exactly |
 | `no_repeat_ngram_size` | off (0) | not sent to the pipeline; see below |
 | `max_new_tokens` | 256 | **Settings → Max new tokens**. Agent (JS) mode uses at least 384 per step |
 | System prompt | none in Chat mode | Agent (JS) mode always sends its own fixed prompt (below) |
@@ -120,9 +120,13 @@ The `<tool_response>` JSON shapes (`formatToolResponse()` in `src/agent/format.t
 **Stop** interrupts the generation and aborts a tool that is running. The loop gets the model and the tools as
 callbacks, so it is tested in plain Node with a scripted model.
 
-Each step is generated with greedy decoding and `repetition_penalty` 1.1 like plain chat, and with at least 384
+Each step is generated with greedy decoding and `repetition_penalty` **1.0** (disabled) — unlike plain Chat (1.1) —
+so the model copies numbers, strings and JSON syntax from tool calls and responses exactly; and with at least 384
 new tokens (`AGENT_MIN_NEW_TOKENS`), so a thought plus a tool call or an answer is not cut off; a higher **Max
 new tokens** setting is respected.
+
+If a broken tool call is fed back and the model's next answer echoes the internal error text, `runAgentTurn` shows
+`TOOL_CALL_ERROR_NOTE` instead.
 
 Later turns see earlier agent replies as they happened: tool calls, tool responses and the final message with
 its thought (`buildAgentHistory()` in `src/agent/trace.ts`), trimmed like plain history.

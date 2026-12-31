@@ -7,6 +7,11 @@ export interface GenerationOptions {
   maxNewTokens: number;
   /** 0 means greedy decoding. */
   temperature: number;
+  /**
+   * Overrides GENERATION_DEFAULTS.repetitionPenalty (1.1).
+   * Agent mode passes 1.0 so the model copies tool-call JSON and results exactly.
+   */
+  repetitionPenalty?: number;
 }
 
 export type UiToWorker =

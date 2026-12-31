@@ -27,10 +27,13 @@ export const GENERATION_DEFAULTS = Object.freeze({
  */
 export const AGENT_MIN_NEW_TOKENS = 384;
 
-/** The options for one generation of the agent loop: only the token limit may be raised. */
+/**
+ * The options for one generation of the agent loop: enforces the minimum token count and
+ * disables repetition penalty (1.0) so the model copies tool-call JSON and results exactly.
+ */
 export function agentGenerationOptions(options: GenerationOptions): GenerationOptions {
   const requested = Number.isFinite(options.maxNewTokens) ? options.maxNewTokens : 0;
-  return { ...options, maxNewTokens: Math.max(requested, AGENT_MIN_NEW_TOKENS) };
+  return { ...options, maxNewTokens: Math.max(requested, AGENT_MIN_NEW_TOKENS), repetitionPenalty: 1.0 };
 }
 
 export const TEMPERATURE_RANGE = Object.freeze({ min: 0, max: 2 });
@@ -58,10 +61,11 @@ export function generationConfig(
   noRepeatNgramSize: number = GENERATION_DEFAULTS.noRepeatNgramSize,
 ): GenerationConfig {
   const sample = Number.isFinite(options.temperature) && options.temperature > 0;
+  const repetitionPenalty = options.repetitionPenalty !== undefined ? options.repetitionPenalty : GENERATION_DEFAULTS.repetitionPenalty;
   return {
     max_new_tokens: options.maxNewTokens,
     do_sample: sample,
-    repetition_penalty: GENERATION_DEFAULTS.repetitionPenalty,
+    repetition_penalty: repetitionPenalty,
     ...(noRepeatNgramSize > 0 ? { no_repeat_ngram_size: noRepeatNgramSize } : {}),
     ...(sample
       ? { temperature: options.temperature, top_p: GENERATION_DEFAULTS.topP, top_k: GENERATION_DEFAULTS.topK }

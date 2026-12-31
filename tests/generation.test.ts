@@ -72,6 +72,12 @@ describe('generationConfig', () => {
     expect(generationConfig({ temperature: -1, maxNewTokens: 200 }).do_sample).toBe(false);
     expect(generationConfig({ temperature: Number.NaN, maxNewTokens: 200 }).do_sample).toBe(false);
   });
+
+  it('uses options.repetitionPenalty when provided, otherwise the default 1.1', () => {
+    expect(generationConfig(defaults).repetition_penalty).toBe(1.1);
+    expect(generationConfig({ ...defaults, repetitionPenalty: 1.0 }).repetition_penalty).toBe(1.0);
+    expect(generationConfig({ ...defaults, repetitionPenalty: 1.3 }).repetition_penalty).toBe(1.3);
+  });
 });
 
 describe('agent mode generation', () => {
@@ -81,20 +87,20 @@ describe('agent mode generation', () => {
     expect(AGENT_MIN_NEW_TOKENS).toBe(384);
     expect(AGENT_MIN_NEW_TOKENS).toBeGreaterThan(GENERATION_DEFAULTS.maxNewTokens);
     expect(AGENT_MIN_NEW_TOKENS).toBeLessThanOrEqual(MAX_NEW_TOKENS_RANGE.max);
-    expect(agentGenerationOptions(defaults)).toEqual({ temperature: 0, maxNewTokens: 384 });
+    expect(agentGenerationOptions(defaults)).toEqual({ temperature: 0, maxNewTokens: 384, repetitionPenalty: 1.0 });
     expect(agentGenerationOptions({ temperature: 0, maxNewTokens: 16 }).maxNewTokens).toBe(384);
   });
 
   it('keeps a higher limit the user chose, and the temperature', () => {
-    expect(agentGenerationOptions({ temperature: 0.7, maxNewTokens: 1024 })).toEqual({ temperature: 0.7, maxNewTokens: 1024 });
+    expect(agentGenerationOptions({ temperature: 0.7, maxNewTokens: 1024 })).toEqual({ temperature: 0.7, maxNewTokens: 1024, repetitionPenalty: 1.0 });
     expect(agentGenerationOptions({ temperature: 0, maxNewTokens: Number.NaN }).maxNewTokens).toBe(384);
   });
 
-  it('stays greedy with repetition penalty 1.1', () => {
+  it('stays greedy with repetition penalty 1.0 (no penalty) so tool-call JSON is copied exactly', () => {
     expect(generationConfig(agentGenerationOptions(defaults))).toEqual({
       max_new_tokens: 384,
       do_sample: false,
-      repetition_penalty: 1.1,
+      repetition_penalty: 1.0,
     });
   });
 
