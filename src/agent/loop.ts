@@ -231,7 +231,7 @@ export async function runAgentTurn(options: AgentTurnOptions): Promise<AgentTurn
           toolResult,
           durationMs,
           raw,
-          toolResponse: formatToolResponse(toolCall.name, toolResult),
+          toolResponse: formatToolResponse(toolResult),
         };
         steps.push(entry);
         return entry;
@@ -264,7 +264,7 @@ export async function runAgentTurn(options: AgentTurnOptions): Promise<AgentTurn
         toolResult,
         durationMs: 0,
         raw,
-        toolResponse: formatToolResponse('error', toolResult),
+        toolResponse: formatToolResponse(toolResult),
       };
       steps.push(entry);
       // The model gets one chance to correct a broken call; a second one ends the turn.

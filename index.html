@@ -7,25 +7,22 @@
     <meta name="theme-color" content="#0d1014" />
     <meta name="description" content="Chat in Hebrew with a fine-tuned Gemma 3 1B running entirely in your browser with Transformers.js, on the GPU via WebGPU or on the CPU via multi-threaded WebAssembly. Works in Chrome, Firefox and Safari." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>Hebrew Gemma 3 1B Agent · צ'אט בעברית בדפדפן</title>
+    <title>Hebrew Gemma 3 1B · צ'אט בעברית בדפדפן</title>
   </head>
   <body>
     <div id="app">
       <header class="topbar">
         <div class="brand">
-          <h1>Hebrew Gemma 3 1B Agent</h1>
+          <h1>Hebrew Gemma 3 1B</h1>
           <p class="tagline">
             <span lang="he" dir="rtl">צ'אט בעברית שרץ כולו בדפדפן</span> · a small Hebrew LLM running entirely in your browser
           </p>
         </div>
         <div class="badges">
-          <label
-            class="badge agent-toggle"
-            title="Agent mode: the model thinks first (<think>) and can use five tools that run in this browser: Wikipedia search, a calculator, the date and time, fetching a URL, and notes. Switch it off for plain chat."
-          >
-            <input id="agent-mode" type="checkbox" checked />
-            <span lang="he" dir="rtl">סוכן + חשיבה</span>
-          </label>
+          <div class="mode-switch" role="tablist" aria-label="Mode">
+            <button class="mode-btn" data-mode="chat" role="tab" aria-selected="true" aria-pressed="true">Chat</button>
+            <button class="mode-btn" data-mode="agent" role="tab" aria-selected="false" aria-pressed="false">Agent (JS)</button>
+          </div>
           <span id="status" class="badge status" data-status="idle" role="status" aria-live="polite">Not loaded</span>
           <span id="runtime" class="badge" title="Picked when the model loads: WebGPU if this browser has a usable GPU adapter, otherwise WebAssembly on the CPU (multi-threaded when the page is cross-origin isolated).">WebGPU / WASM · 4-bit/8-bit</span>
         </div>
@@ -44,7 +41,7 @@
           <summary>Settings</summary>
           <div class="settings-body">
             <label class="field">
-              <span class="field-label">System prompt <small>(plain chat only, optional; Agent mode always uses its own fixed prompt)</small></span>
+              <span class="field-label">System prompt <small>(Chat mode only; Agent (JS) mode always uses its own fixed prompt)</small></span>
               <textarea id="system-prompt" rows="2" spellcheck="false" dir="auto" placeholder="None"></textarea>
             </label>
             <div class="settings-row">
@@ -53,7 +50,7 @@
                 <input id="temperature" type="number" min="0" max="2" step="0.1" />
               </label>
               <label class="field">
-                <span class="field-label">Max new tokens <small>(Agent mode: at least 300 per step)</small></span>
+                <span class="field-label">Max new tokens <small>(Agent (JS) mode: at least 384 per step)</small></span>
                 <input id="max-tokens" type="number" min="16" max="2048" step="16" />
               </label>
             </div>
@@ -90,11 +87,11 @@
         </div>
 
         <p class="cache-note">
-          The model files (~854 MB) are downloaded once from the Hugging Face Hub and cached by your browser (Cache API), so later
-          visits load from disk. Inference runs on your GPU when the browser supports WebGPU, otherwise on your CPU (WebAssembly, on several
+          The model files are downloaded once from the Hugging Face Hub and cached by your browser (Cache API), so later
+          visits load from disk. Chat mode uses the plain chat model; Agent (JS) mode uses the JS-agent model (each ~854–863 MB).
+          Inference runs on your GPU when the browser supports WebGPU, otherwise on your CPU (WebAssembly, on several
           threads); the badge above shows which. The very first visit reloads the page once to switch multi-threading on. The model itself never sends what you type anywhere.
-          In Agent mode it can call tools: Wikipedia search and URL fetching send that query or address to those sites, straight from
-          your browser; notes stay in this browser's storage.
+          In Agent (JS) mode the model can run JavaScript in a sandboxed worker for exact calculations and data processing.
           This is a small model: its Hebrew is fluent, its facts can be wrong.
         </p>
       </section>

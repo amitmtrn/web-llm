@@ -14,7 +14,7 @@ import {
 } from './agent/trace';
 import { buildChatMessages, DEFAULT_SYSTEM_PROMPT, type ChatMessage } from './chat';
 import { agentGenerationOptions, GENERATION_DEFAULTS, MAX_NEW_TOKENS_RANGE, TEMPERATURE_RANGE } from './generation';
-import { MODEL, modelDescription, modelRepoUrl } from './models';
+import { CHAT_MODEL, modelDescription, modelForMode, modelRepoUrl, type AppMode } from './models';
 import { filePercent, formatBytes, overallProgress } from './progress';
 import type { GenerationOptions, UiToWorker, WorkerToUi } from './protocol';
 import { ensureCrossOriginIsolation } from './coi';
@@ -54,7 +54,6 @@ const dom = {
   runtime: el<HTMLSpanElement>('runtime'),
   model: el<HTMLDivElement>('model'),
   load: el<HTMLButtonElement>('load'),
-  agentMode: el<HTMLInputElement>('agent-mode'),
   systemPrompt: el<HTMLTextAreaElement>('system-prompt'),
   temperature: el<HTMLInputElement>('temperature'),
   maxTokens: el<HTMLInputElement>('max-tokens'),
@@ -79,6 +78,8 @@ const dom = {
   send: el<HTMLButtonElement>('send'),
   stats: el<HTMLSpanElement>('stats'),
 };
+
+const modeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-btn'));
 
 // ---------------------------------------------------------------------------
 // Persisted settings
@@ -109,9 +110,10 @@ function clampNumber(raw: string, min: number, max: number, fallback: number): n
 
 // These keys are specific to this model, so values saved for earlier models (a system
 // prompt, another temperature or token limit) are not carried over to it.
-const KEY_SYSTEM_PROMPT = `${MODEL.id}:systemPrompt`;
-const KEY_TEMPERATURE = `${MODEL.id}:temperature`;
-const KEY_MAX_TOKENS = `${MODEL.id}:maxTokens`;
+const KEY_SYSTEM_PROMPT = `${CHAT_MODEL.id}:systemPrompt`;
+const KEY_TEMPERATURE = `${CHAT_MODEL.id}:temperature`;
+const KEY_MAX_TOKENS = `${CHAT_MODEL.id}:maxTokens`;
+const KEY_MODE = 'mode';
 
 const readTemperature = (raw: string): number =>
   clampNumber(raw, TEMPERATURE_RANGE.min, TEMPERATURE_RANGE.max, GENERATION_DEFAULTS.temperature);
@@ -125,9 +127,8 @@ dom.systemPrompt.addEventListener('change', () => saveSetting(KEY_SYSTEM_PROMPT,
 dom.temperature.addEventListener('change', () => saveSetting(KEY_TEMPERATURE, dom.temperature.value));
 dom.maxTokens.addEventListener('change', () => saveSetting(KEY_MAX_TOKENS, dom.maxTokens.value));
 
-// Agent Mode (thinking + tools) is on unless it was switched off before.
-dom.agentMode.checked = loadSetting('agentMode') !== 'off';
-dom.agentMode.addEventListener('change', () => saveSetting('agentMode', dom.agentMode.checked ? 'on' : 'off'));
+// Load saved mode
+const savedMode = (loadSetting(KEY_MODE) === 'agent' ? 'agent' : 'chat') as AppMode;
 
 function generationOptions(): GenerationOptions {
   return {
@@ -140,7 +141,7 @@ function generationOptions(): GenerationOptions {
 // State
 // ---------------------------------------------------------------------------
 
-let state: AppState = initialState(MODEL.id);
+let state: AppState = initialState(savedMode);
 let renderQueued = false;
 
 function scheduleRender(): void {
@@ -310,23 +311,34 @@ let activeBackend: BackendInfo | null = null;
 
 function setBackend(backend: BackendInfo | null): void {
   activeBackend = backend;
-  dom.runtime.textContent = backend ? describeBackend(backend, MODEL.quantization) : describePendingBackend(MODEL.quantization);
+  const currentModel = modelForMode(state.mode);
+  dom.runtime.textContent = backend ? describeBackend(backend, currentModel.quantization) : describePendingBackend(currentModel.quantization);
   dom.runtime.title = backendTooltip(backend);
   dom.runtime.dataset.backend = backend?.device ?? 'pending';
 }
 
-function startLoad(): void {
-  // A reload, a retry after an error, or a load replacing one in flight: never reuse
-  // the worker (see needsFreshWorker). Only the very first load uses the initial one.
-  if (needsFreshWorker(state)) restartWorker();
+function startLoad(forceNewWorker = false): void {
+  if (needsFreshWorker(state) || forceNewWorker) restartWorker();
   setBackend(null);
-  dispatch({ type: 'LOAD_START', modelId: MODEL.id });
+  dispatch({ type: 'LOAD_START', modelId: state.modelId });
   sendLoad();
+}
+
+function switchMode(newMode: AppMode): void {
+  if (state.mode === newMode) return;
+  if (state.status === 'generating') {
+    agentAbort?.abort();
+    failPendingGenerations('Mode switched');
+    send({ type: 'stop' });
+  }
+  saveSetting(KEY_MODE, newMode);
+  dispatch({ type: 'SWITCH_MODE', mode: newMode, modelId: modelForMode(newMode).id });
+  startLoad(true);
 }
 
 function submit(): void {
   if (!canSend(state)) return;
-  const agent = dom.agentMode.checked;
+  const agent = state.mode === 'agent';
   dispatch({ type: 'SEND', content: dom.input.value, agent });
   if (state.status !== 'generating') return; // blank input
   dom.input.value = '';
@@ -435,6 +447,13 @@ dom.messages.addEventListener('click', (event) => {
   if (message && message.role === 'assistant') tts.toggle(index, message.content, ttsEngine());
 });
 
+for (const btn of modeButtons) {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset['mode'] as AppMode;
+    switchMode(mode);
+  });
+}
+
 let stickToBottom = true;
 dom.messages.addEventListener('scroll', () => {
   const { scrollTop, scrollHeight, clientHeight } = dom.messages;
@@ -525,9 +544,10 @@ function renderBanners(): void {
 }
 
 function emptyStateText(): string {
+  const currentModel = modelForMode(state.mode);
   switch (state.status) {
     case 'idle':
-      return `Press “Load model” to get the Hebrew model. It downloads once (~${MODEL.sizeMB} MB), then runs on your GPU (WebGPU) or CPU, fully on this device.`;
+      return `Press "Load model" to get the Hebrew model. It downloads once (~${currentModel.sizeMB} MB), then runs on your GPU (WebGPU) or CPU, fully on this device.`;
     case 'loading':
       return 'Getting the model ready…';
     case 'error':
@@ -760,6 +780,14 @@ function renderStatus(): void {
   }
 }
 
+function renderModeSwitch(): void {
+  for (const btn of modeButtons) {
+    const selected = btn.dataset['mode'] === state.mode;
+    btn.setAttribute('aria-selected', String(selected));
+    btn.setAttribute('aria-pressed', String(selected));
+  }
+}
+
 function render(): void {
   renderStatus();
   renderLoadButton();
@@ -767,6 +795,11 @@ function render(): void {
   renderProgress();
   renderMessages();
   renderComposer();
+  renderModeSwitch();
+  // Update model display for current mode
+  const currentModel = modelForMode(state.mode);
+  dom.model.textContent = modelDescription(currentModel);
+  dom.model.title = `Downloaded from the Hugging Face Hub: ${modelRepoUrl(currentModel)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -781,8 +814,6 @@ function render(): void {
 };
 
 setBackend(null);
-dom.model.textContent = modelDescription();
-dom.model.title = `Downloaded from the Hugging Face Hub: ${modelRepoUrl()}`;
 render();
 
 // Multi-threaded WASM needs cross-origin isolation, which the service worker provides.

@@ -14,10 +14,11 @@ import {
   type AppState,
 } from '../src/state';
 
-const MODEL = 'amit7000/hebrew-gemma-3-1b-agent-onnx';
-const run = (actions: Action[], from: AppState = initialState(MODEL)): AppState => actions.reduce(reducer, from);
+const CHAT_MODEL_ID = 'amit7000/hebrew-gemma-3-1b-onnx';
+const AGENT_MODEL_ID = 'amit7000/hebrew-gemma-3-1b-js-agent-onnx';
+const run = (actions: Action[], from: AppState = initialState()): AppState => actions.reduce(reducer, from);
 
-const loading = (): AppState => run([{ type: 'LOAD_START', modelId: MODEL }]);
+const loading = (): AppState => run([{ type: 'LOAD_START', modelId: CHAT_MODEL_ID }]);
 const ready = (): AppState => reducer(loading(), { type: 'LOAD_READY', loadId: 1 });
 const generating = (): AppState => reducer(ready(), { type: 'SEND', content: 'hello' });
 const stats = { numTokens: 3, durationMs: 100, stopped: false };
@@ -25,8 +26,8 @@ const last = <T>(items: readonly T[]): T | undefined => items[items.length - 1];
 
 describe('initial state', () => {
   it('starts idle with nothing loaded', () => {
-    const state = initialState(MODEL);
-    expect(state).toMatchObject({ status: 'idle', modelId: MODEL, messages: [], error: null });
+    const state = initialState();
+    expect(state).toMatchObject({ status: 'idle', modelId: CHAT_MODEL_ID, messages: [], error: null });
     expect(canSend(state)).toBe(false);
     expect(canStop(state)).toBe(false);
     expect(canClear(state)).toBe(false);
@@ -77,7 +78,7 @@ describe('loading', () => {
     expect(failed).toMatchObject({ status: 'error', error: 'Failed to fetch' });
     expect(canSend(failed)).toBe(false);
 
-    const retry = reducer(failed, { type: 'LOAD_START', modelId: MODEL });
+    const retry = reducer(failed, { type: 'LOAD_START', modelId: CHAT_MODEL_ID });
     expect(retry).toMatchObject({ status: 'loading', error: null, loadId: 2 });
   });
 
@@ -89,14 +90,14 @@ describe('loading', () => {
       ],
       generating(),
     );
-    const next = reducer(chatted, { type: 'LOAD_START', modelId: MODEL });
-    expect(next).toMatchObject({ status: 'loading', modelId: MODEL, loadId: 2 });
+    const next = reducer(chatted, { type: 'LOAD_START', modelId: CHAT_MODEL_ID });
+    expect(next).toMatchObject({ status: 'loading', modelId: CHAT_MODEL_ID, loadId: 2 });
     expect(next.messages).toHaveLength(2);
     expect(next.progress.files).toEqual([]);
   });
 
   it('a newer load supersedes an older one', () => {
-    const second = reducer(loading(), { type: 'LOAD_START', modelId: MODEL });
+    const second = reducer(loading(), { type: 'LOAD_START', modelId: CHAT_MODEL_ID });
     expect(second.loadId).toBe(2);
     expect(reducer(second, { type: 'LOAD_READY', loadId: 1 }).status).toBe('loading');
     expect(reducer(second, { type: 'LOAD_READY', loadId: 2 }).status).toBe('ready');
@@ -129,7 +130,7 @@ describe('WebGPU fallback', () => {
   });
 
   it('ignores a fallback from a stale load, or when not loading', () => {
-    const second = reducer(loading(), { type: 'LOAD_START', modelId: MODEL });
+    const second = reducer(loading(), { type: 'LOAD_START', modelId: CHAT_MODEL_ID });
     expect(reducer(second, { type: 'LOAD_FALLBACK', loadId: 1, reason: REASON })).toBe(second);
     const r = ready();
     expect(reducer(r, { type: 'LOAD_FALLBACK', loadId: 1, reason: REASON })).toBe(r);
@@ -140,7 +141,7 @@ describe('WebGPU fallback', () => {
       [
         { type: 'LOAD_FALLBACK', loadId: 1, reason: REASON },
         { type: 'LOAD_READY', loadId: 1 },
-        { type: 'LOAD_START', modelId: MODEL },
+        { type: 'LOAD_START', modelId: CHAT_MODEL_ID },
       ],
       loading(),
     );
@@ -163,7 +164,7 @@ describe('WebGPU fallback', () => {
 
 describe('needsFreshWorker', () => {
   it('reuses only the worker created with the page', () => {
-    expect(needsFreshWorker(initialState(MODEL))).toBe(false);
+    expect(needsFreshWorker(initialState())).toBe(false);
   });
 
   it('replaces the worker for a retry after an error, a reload, or a load in flight', () => {
@@ -189,7 +190,7 @@ describe('generating', () => {
   });
 
   it('cannot send when not ready or when the text is blank', () => {
-    const idle = initialState(MODEL);
+    const idle = initialState();
     expect(reducer(idle, { type: 'SEND', content: 'hi' })).toBe(idle);
     const l = loading();
     expect(reducer(l, { type: 'SEND', content: 'hi' })).toBe(l);
@@ -274,7 +275,7 @@ describe('generating', () => {
 
   it('reloading mid-generation drops the empty placeholder and invalidates the request', () => {
     const start = generating();
-    const next = reducer(start, { type: 'LOAD_START', modelId: MODEL });
+    const next = reducer(start, { type: 'LOAD_START', modelId: CHAT_MODEL_ID });
     expect(next.status).toBe('loading');
     expect(next.messages).toEqual([{ role: 'user', content: 'hello' }]);
     expect(reducer(next, { type: 'TOKEN', requestId: start.requestId, text: 'late' })).toBe(next);
@@ -306,11 +307,11 @@ describe('agent mode', () => {
   const agentGenerating = (): AppState => reducer(ready(), { type: 'SEND', content: 'שאלה', agent: true });
   const toolStep: AgentStep = {
     thought: 'צריך לחשב',
-    toolCall: { name: 'calculator', arguments: { expression: '2+2' } },
-    toolResult: { expression: '2+2', result: 4 },
+    toolCall: { name: 'run_js', arguments: { code: '2+2' } },
+    toolResult: { result: 4 },
     durationMs: 1,
-    raw: '<think>צריך לחשב</think>\n<tool_call>{"name":"calculator","arguments":{"expression":"2+2"}}</tool_call>',
-    toolResponse: '<tool_response name="calculator">\n{"expression":"2+2","result":4}\n</tool_response>',
+    raw: '<think>צריך לחשב</think>\n<tool_call>{"name":"run_js","arguments":{"code":"2+2"}}</tool_call>',
+    toolResponse: '<tool_response>{"result":4}</tool_response>',
   };
   const thinking: AgentTrace = { ...EMPTY_TRACE, live: { phase: 'thinking', thought: 'חושב על זה', toolCall: null } };
   const finished: AgentTrace = { steps: [toolStep], live: null, finalThought: 'יש תוצאה', finalRaw: '<think>יש תוצאה</think>\n4' };
@@ -440,7 +441,7 @@ describe('agent mode', () => {
   it('reloading mid-turn settles the trace and ignores what arrives later', () => {
     const start = agentGenerating();
     const working = reducer(start, { type: 'AGENT_UPDATE', requestId: start.requestId, trace: thinking });
-    const next = reducer(working, { type: 'LOAD_START', modelId: MODEL });
+    const next = reducer(working, { type: 'LOAD_START', modelId: CHAT_MODEL_ID });
     expect(last(next.messages)!.agent).toMatchObject({ live: null, finalThought: 'חושב על זה' });
     expect(reducer(next, { type: 'AGENT_DONE', requestId: start.requestId, answer: 'late', trace: finished, stats })).toBe(next);
     expect(reducer(next, { type: 'AGENT_UPDATE', requestId: start.requestId, trace: thinking })).toBe(next);
@@ -468,5 +469,50 @@ describe('agent mode', () => {
     expect(plain.messages).toHaveLength(4);
     expect(plain.messages[1]).toHaveProperty('agent', finished);
     expect(plain.messages[3]).toEqual({ role: 'assistant', content: '' });
+  });
+});
+
+describe('mode switching', () => {
+  it('starts in chat mode with chat model', () => {
+    const state = initialState();
+    expect(state.mode).toBe('chat');
+    expect(state.modelId).toBe(CHAT_MODEL_ID);
+    expect(state.chatMessages).toEqual([]);
+    expect(state.agentMessages).toEqual([]);
+  });
+
+  it('SWITCH_MODE saves current messages and loads the other mode\'s history', () => {
+    const chatted = run([
+      { type: 'LOAD_START', modelId: CHAT_MODEL_ID },
+      { type: 'LOAD_READY', loadId: 1 },
+      { type: 'SEND', content: 'שלום' },
+      { type: 'GENERATE_DONE', requestId: 2, text: 'שלום!', stats: { numTokens: 1, durationMs: 10, stopped: false } },
+    ]);
+    expect(chatted.messages).toHaveLength(2);
+
+    const switched = reducer(chatted, { type: 'SWITCH_MODE', mode: 'agent', modelId: AGENT_MODEL_ID });
+    expect(switched.mode).toBe('agent');
+    expect(switched.modelId).toBe(AGENT_MODEL_ID);
+    expect(switched.messages).toEqual([]);  // Agent history is empty
+    expect(switched.chatMessages).toHaveLength(2);  // Saved chat history
+    expect(switched.status).toBe('idle');
+  });
+
+  it('restores the other mode\'s history when switching back', () => {
+    const state = run([
+      { type: 'LOAD_START', modelId: CHAT_MODEL_ID },
+      { type: 'LOAD_READY', loadId: 1 },
+      { type: 'SEND', content: 'שלום' },
+      { type: 'GENERATE_DONE', requestId: 2, text: 'שלום!', stats: { numTokens: 1, durationMs: 10, stopped: false } },
+    ]);
+    const toAgent = reducer(state, { type: 'SWITCH_MODE', mode: 'agent', modelId: AGENT_MODEL_ID });
+    const backToChat = reducer(toAgent, { type: 'SWITCH_MODE', mode: 'chat', modelId: CHAT_MODEL_ID });
+    expect(backToChat.mode).toBe('chat');
+    expect(backToChat.messages).toHaveLength(2);
+  });
+
+  it('is a no-op when switching to the same mode', () => {
+    const state = initialState();
+    expect(reducer(state, { type: 'SWITCH_MODE', mode: 'chat', modelId: CHAT_MODEL_ID })).toBe(state);
   });
 });

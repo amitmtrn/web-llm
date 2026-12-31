@@ -56,8 +56,8 @@ export function toolsUsed(trace: AgentTrace): string[] {
 }
 
 /**
- * One line for the collapsed trace: "חשיבה", "חשיבה · 1 כלי (wikipedia_search)",
- * "חשיבה · 2 כלים (calculator, notes)"; while working, what is happening right now.
+ * One line for the collapsed trace: "חשיבה", "חשיבה · 1 כלי (run_js)",
+ * "חשיבה · 2 כלים (run_js, run_js)"; while working, what is happening right now.
  */
 export function traceSummary(trace: AgentTrace): string {
   const calls = trace.steps.filter((step) => step.toolCall !== null).length;

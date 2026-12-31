@@ -164,9 +164,9 @@ describe('runAgentTurn: a direct answer', () => {
 
 describe('runAgentTurn: tool calls', () => {
   it('runs the tool, feeds the result back and answers', async () => {
-    const first = call('calculator', { expression: '12*12' });
+    const first = call('run_js', { code: '12 * 12' });
     const h = harness([first, answer('התוצאה היא 144.', 'יש תוצאה')]);
-    h.executeTool.mockResolvedValueOnce({ expression: '12*12', result: 144 });
+    h.executeTool.mockResolvedValueOnce({ result: 144 });
     const controller = new AbortController();
     const result = await runAgentTurn({
       history: [],
@@ -182,16 +182,16 @@ describe('runAgentTurn: tool calls', () => {
       return Promise.resolve({ text, numTokens: 7 });
     }
 
-    expect(h.executeTool).toHaveBeenCalledExactlyOnceWith('calculator', { expression: '12*12' }, controller.signal);
+    expect(h.executeTool).toHaveBeenCalledExactlyOnceWith('run_js', { code: '12 * 12' }, controller.signal);
     expect(result).toMatchObject({ answer: 'התוצאה היא 144.', totalTokens: 14, stopped: false, stopReason: 'answer', finalThought: 'יש תוצאה' });
     expect(result.steps).toEqual([
       {
         thought: 'צריך כלי',
-        toolCall: { name: 'calculator', arguments: { expression: '12*12' } },
-        toolResult: { expression: '12*12', result: 144 },
+        toolCall: { name: 'run_js', arguments: { code: '12 * 12' } },
+        toolResult: { result: 144 },
         durationMs: expect.any(Number),
         raw: first,
-        toolResponse: '<tool_response name="calculator">\n{"expression":"12*12","result":144}\n</tool_response>',
+        toolResponse: '<tool_response>{"result":144}</tool_response>',
       },
     ]);
     // The second generation sees the call as an assistant turn and the result as a user turn.
@@ -199,20 +199,20 @@ describe('runAgentTurn: tool calls', () => {
       { role: 'system', content: AGENT_SYSTEM_PROMPT },
       { role: 'user', content: 'כמה זה 12 כפול 12?' },
       { role: 'assistant', content: first },
-      { role: 'user', content: formatToolResponse('calculator', { expression: '12*12', result: 144 }) },
+      { role: 'user', content: formatToolResponse({ result: 144 }) },
     ]);
   });
 
   it('does not stream anything while a tool is being called', async () => {
-    const h = harness([call('get_datetime'), answer('היום יום חמישי.')]);
+    const h = harness([call('run_js', { code: 'new Date().toISOString()' }), answer('היום יום חמישי.')]);
     const result = await h.run();
     expect(h.shown()).toBe('היום יום חמישי.');
-    expect(h.events.join('')).not.toMatch(/tool_call|get_datetime|think/);
+    expect(h.events.join('')).not.toMatch(/tool_call|run_js|think/);
     expect(result.steps).toHaveLength(1);
   });
 
   it('reports calling, running and the finished steps', async () => {
-    const h = harness([call('notes', { action: 'list' }), answer('אין פתקים.')]);
+    const h = harness([call('run_js', { code: '"list"' }), answer('אין פתקים.')]);
     await h.run();
     const phases = h.updates.map((u) => `${u.step}:${u.phase}`);
     expect(phases.filter((p, i) => p !== phases[i - 1])).toEqual([
@@ -223,10 +223,10 @@ describe('runAgentTurn: tool calls', () => {
       '2:answering',
     ]);
     const running = h.updates.find((u) => u.phase === 'running_tool')!;
-    expect(running).toMatchObject({ thought: 'צריך כלי', toolCall: { name: 'notes', arguments: { action: 'list' } }, steps: [] });
+    expect(running).toMatchObject({ thought: 'צריך כלי', toolCall: { name: 'run_js', arguments: { code: '"list"' } }, steps: [] });
     const second = h.updates.find((u) => u.step === 2)!;
     expect(second.steps).toHaveLength(1);
-    expect(second.steps[0]).toMatchObject({ toolCall: { name: 'notes' }, toolResult: { tool: 'notes', echo: { action: 'list' } } });
+    expect(second.steps[0]).toMatchObject({ toolCall: { name: 'run_js' }, toolResult: { tool: 'run_js', echo: { code: '"list"' } } });
     // Earlier updates are snapshots: they do not grow when a later step is added.
     expect(running.steps).toHaveLength(0);
   });
@@ -234,28 +234,28 @@ describe('runAgentTurn: tool calls', () => {
   it('chains several tools, up to the step limit', async () => {
     expect(MAX_AGENT_STEPS).toBe(4);
     const h = harness([
-      call('wikipedia_search', { query: 'איינשטיין', lang: 'he' }),
-      call('calculator', { expression: '1955-1879' }),
-      call('notes', { action: 'add', text: 'איינשטיין חי 76 שנים' }),
+      call('run_js', { code: '"einstein"' }),
+      call('run_js', { code: '1955-1879' }),
+      call('run_js', { code: '"add note"' }),
       answer('איינשטיין חי 76 שנים, ושמרתי פתק.'),
     ]);
     const result = await h.run();
     expect(result).toMatchObject({ answer: 'איינשטיין חי 76 שנים, ושמרתי פתק.', totalTokens: 40, stopReason: 'answer' });
-    expect(result.steps.map((s) => s.toolCall?.name)).toEqual(['wikipedia_search', 'calculator', 'notes']);
+    expect(result.steps.map((s) => s.toolCall?.name)).toEqual(['run_js', 'run_js', 'run_js']);
     expect(h.executeTool).toHaveBeenCalledTimes(3);
     expect(h.seen[3]).toHaveLength(2 + 3 * 2);
     expect(h.seen[3]!.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'user', 'assistant', 'user', 'assistant', 'user']);
   });
 
   it('stops with a note when the last step still wants a tool, without running it', async () => {
-    const h = harness([call('get_datetime'), call('get_datetime'), call('get_datetime'), call('calculator', { expression: '1' })]);
+    const h = harness([call('run_js', { code: '"t1"' }), call('run_js', { code: '"t2"' }), call('run_js', { code: '"t3"' }), call('run_js', { code: '"t4"' })]);
     const result = await h.run();
     expect(h.seen).toHaveLength(MAX_AGENT_STEPS);
     expect(h.executeTool).toHaveBeenCalledTimes(MAX_AGENT_STEPS - 1);
     expect(result).toMatchObject({ answer: STEP_LIMIT_NOTE, stopReason: 'step_limit', stopped: false, finalRaw: '' });
     expect(result.steps).toHaveLength(4);
     expect(result.steps[3]).toMatchObject({
-      toolCall: { name: 'calculator' },
+      toolCall: { name: 'run_js' },
       toolResult: { error: 'STEP_LIMIT' },
       durationMs: 0,
     });
@@ -263,24 +263,24 @@ describe('runAgentTurn: tool calls', () => {
   });
 
   it('honours a custom step limit', async () => {
-    const h = harness([call('get_datetime'), call('get_datetime')], { maxSteps: 2 });
+    const h = harness([call('run_js', { code: '"t1"' }), call('run_js', { code: '"t2"' })], { maxSteps: 2 });
     const result = await h.run();
     expect(result.stopReason).toBe('step_limit');
     expect(h.executeTool).toHaveBeenCalledTimes(1);
   });
 
   it('turns a tool that throws into an error result for the model', async () => {
-    const h = harness([call('fetch_url', { url: 'https://example.com' }), answer('לא הצלחתי לפתוח את הדף.')]);
+    const h = harness([call('run_js', { code: '"fetch"' }), answer('לא הצלחתי לפתוח את הדף.')]);
     h.executeTool.mockRejectedValueOnce(new Error('kaboom'));
     const result = await h.run();
     expect(result.steps[0]!.toolResult).toEqual({ error: 'TOOL_FAILED', message: 'kaboom' });
-    expect(h.seen[1]![3]!.content).toBe('<tool_response name="fetch_url">\n{"error":"TOOL_FAILED","message":"kaboom"}\n</tool_response>');
+    expect(h.seen[1]![3]!.content).toBe('<tool_response>{"error":"TOOL_FAILED"}</tool_response>');
     expect(result.answer).toBe('לא הצלחתי לפתוח את הדף.');
   });
 
   it('measures the time each tool took, and the whole turn', async () => {
     let clock = 0;
-    const { generate } = scriptedModel([call('get_datetime'), answer('ok')]);
+    const { generate } = scriptedModel([call('run_js', { code: 'new Date().toISOString()' }), answer('ok')]);
     const result = await runAgentTurn({
       history: [],
       userMessage: 'q',
@@ -300,7 +300,7 @@ describe('runAgentTurn: tool calls', () => {
   });
 
   it('takes back answer text when a tool call follows it', async () => {
-    const mixed = '<think>t</think>\nרגע, בודק. <tool_call>{"name":"get_datetime","arguments":{}}</tool_call>';
+    const mixed = '<think>t</think>\nרגע, בודק. <tool_call>{"name":"run_js","arguments":{"code":"new Date()"}}</tool_call>';
     const h = harness([mixed, answer('השעה שתיים.')]);
     const result = await h.run();
     expect(h.events).toContain('reset');
@@ -311,7 +311,7 @@ describe('runAgentTurn: tool calls', () => {
   });
 
   it('runs a call whose closing tag never came', async () => {
-    const h = harness(['<think>t</think>\n<tool_call>{"name":"get_datetime","arguments":{}}', answer('ok')]);
+    const h = harness(['<think>t</think>\n<tool_call>{"name":"run_js","arguments":{"code":"1"}}', answer('ok')]);
     const result = await h.run();
     expect(h.executeTool).toHaveBeenCalledTimes(1);
     expect(result.answer).toBe('ok');
@@ -322,7 +322,7 @@ describe('runAgentTurn: broken tool calls', () => {
   const broken = '<think>t</think>\n<tool_call>{"name": "calculator", "arguments": {oops}}</tool_call>';
 
   it('feeds the error back once and lets the model try again', async () => {
-    const h = harness([broken, call('calculator', { expression: '1+1' }), answer('2')]);
+    const h = harness([broken, call('run_js', { code: '1+1' }), answer('2')]);
     const result = await h.run();
     expect(result).toMatchObject({ answer: '2', stopReason: 'answer' });
     expect(result.steps[0]).toEqual({
@@ -331,7 +331,7 @@ describe('runAgentTurn: broken tool calls', () => {
       toolResult: { error: 'Invalid JSON in tool call' },
       durationMs: 0,
       raw: broken,
-      toolResponse: '<tool_response name="error">\n{"error":"Invalid JSON in tool call"}\n</tool_response>',
+      toolResponse: '<tool_response>{"error":"Invalid JSON in tool call"}</tool_response>',
     });
     expect(h.seen[1]!.slice(-2)).toEqual([
       { role: 'assistant', content: broken },
@@ -355,7 +355,7 @@ describe('runAgentTurn: broken tool calls', () => {
   });
 
   it('stops cleanly when the broken call comes in the last step', async () => {
-    const h = harness([call('get_datetime'), broken], { maxSteps: 2 });
+    const h = harness([call('run_js', { code: '"t1"' }), broken], { maxSteps: 2 });
     expect(await h.run()).toMatchObject({ answer: TOOL_CALL_ERROR_NOTE, stopReason: 'tool_call_error' });
     expect(h.seen).toHaveLength(2);
   });
@@ -403,12 +403,12 @@ describe('runAgentTurn: stopping', () => {
   });
 
   it('treats a generation reported as stopped like an abort', async () => {
-    const h = harness([call('get_datetime')]);
+    const h = harness([call('run_js', { code: '"slow"' })]);
     const result = await runAgentTurn({
       history: [],
       userMessage: 'q',
       generate: async (_m, onToken) => {
-        onToken(call('get_datetime'));
+        onToken(call('run_js', { code: '"slow"' }));
         return { text: '', numTokens: 3, stopped: true };
       },
       executeTool: h.executeTool,
@@ -420,7 +420,7 @@ describe('runAgentTurn: stopping', () => {
 
   it('does not generate again when aborted while a tool runs', async () => {
     const controller = new AbortController();
-    const h = harness([call('fetch_url', { url: 'https://example.com' }), answer('never')], { signal: controller.signal });
+    const h = harness([call('run_js', { code: '"slow"' }), answer('never')], { signal: controller.signal });
     h.executeTool.mockImplementationOnce(async () => {
       controller.abort();
       return { error: 'ABORTED' };
@@ -448,7 +448,7 @@ describe('runAgentTurn: stopping', () => {
 
 describe('runAgentTurn: isolation', () => {
   it('gives every generation its own copy of the messages', async () => {
-    const { generate, seen } = scriptedModel([call('get_datetime'), answer('ok')]);
+    const { generate, seen } = scriptedModel([call('run_js', { code: 'new Date().toISOString()' }), answer('ok')]);
     await runAgentTurn({
       history: [],
       userMessage: 'q',

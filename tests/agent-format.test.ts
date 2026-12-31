@@ -12,29 +12,28 @@ import {
 describe('AGENT_SYSTEM_PROMPT', () => {
   it('is the training prompt, character for character', () => {
     expect(AGENT_SYSTEM_PROMPT).toBe(
-      'אתה עוזר בדפדפן. ענה בשפת המשתמש. כלים:\n' +
-        'wikipedia_search {"query": string, "lang": "he" | "en"}\n' +
-        'calculator {"expression": string}\n' +
-        'get_datetime {}\n' +
-        'fetch_url {"url": string}\n' +
-        'notes {"action": "add" | "list" | "search" | "delete", "text"?: string, "query"?: string, "id"?: string}\n' +
-        'פתח כל תשובה במחשבה קצרה: <think>...</think> ושורה חדשה.\n' +
-        'לכלי כתוב רק <tool_call>{"name": "...", "arguments": {...}}</tool_call>, אחרת את התשובה.',
+      'You are a helpful assistant with one tool: run_js.\n' +
+        'Always think briefly inside <think>...</think> before answering or calling the tool.\n' +
+        'To run JavaScript in a sandboxed worker, output:\n' +
+        '<tool_call>{"name": "run_js", "arguments": {"code": "..."}}</tool_call>\n' +
+        'Use run_js for exact math, date/time calculations, string/array/data processing, unit conversions, and logic checks. Return a value or use console.log(). The sandbox has no DOM or network.\n' +
+        'For general knowledge, explanations, writing, or conversation that do not need computation, answer directly without calling run_js.',
     );
   });
 
-  it('names every tool, and has no stray whitespace', () => {
-    for (const name of TOOL_NAMES) expect(AGENT_SYSTEM_PROMPT).toContain(`\n${name} {`);
+  it('mentions run_js and has no stray whitespace', () => {
+    expect(AGENT_SYSTEM_PROMPT).toContain('run_js');
     expect(AGENT_SYSTEM_PROMPT).toBe(AGENT_SYSTEM_PROMPT.trim());
-    expect(AGENT_SYSTEM_PROMPT.split('\n')).toHaveLength(8);
+    expect(AGENT_SYSTEM_PROMPT.split('\n')).toHaveLength(6);
     expect(AGENT_SYSTEM_PROMPT).not.toMatch(/[ \t]\n|\r/);
   });
 });
 
 describe('isToolName', () => {
-  it('accepts the five tools only', () => {
-    expect(TOOL_NAMES).toEqual(['wikipedia_search', 'calculator', 'get_datetime', 'fetch_url', 'notes']);
-    expect(isToolName('calculator')).toBe(true);
+  it('accepts only run_js', () => {
+    expect(TOOL_NAMES).toEqual(['run_js']);
+    expect(isToolName('run_js')).toBe(true);
+    expect(isToolName('calculator')).toBe(false);
     expect(isToolName('eval')).toBe(false);
     expect(isToolName('toString')).toBe(false);
     expect(isToolName(undefined)).toBe(false);
@@ -54,10 +53,10 @@ describe('parseAgentOutput: complete outputs', () => {
   });
 
   it('a thought and a tool call', () => {
-    const raw = '<think>צריך לחשב.</think>\n<tool_call>{"name": "calculator", "arguments": {"expression": "2+2"}}</tool_call>';
+    const raw = '<think>צריך לחשב.</think>\n<tool_call>{"name": "run_js", "arguments": {"code": "2+2"}}</tool_call>';
     expect(parseAgentOutput(raw)).toEqual({
       thought: 'צריך לחשב.',
-      toolCall: { name: 'calculator', arguments: { expression: '2+2' } },
+      toolCall: { name: 'run_js', arguments: { code: '2+2' } },
       toolCallError: null,
       answer: '',
       isThinking: false,
@@ -75,27 +74,23 @@ describe('parseAgentOutput: complete outputs', () => {
     expect(parseAgentOutput('<think> a\nb </think>x').thought).toBe('a\nb');
   });
 
-  it('accepts a tool call without a thought, with whitespace or without arguments', () => {
-    expect(parseAgentOutput('<tool_call>\n {"name":"get_datetime","arguments":{}} \n</tool_call>').toolCall).toEqual({
-      name: 'get_datetime',
-      arguments: {},
-    });
-    expect(parseAgentOutput('<tool_call>{"name":"get_datetime"}</tool_call>').toolCall).toEqual({
-      name: 'get_datetime',
-      arguments: {},
+  it('accepts a tool call without a thought or without arguments', () => {
+    expect(parseAgentOutput('<tool_call>\n {"name":"run_js","arguments":{"code":"1+1"}} \n</tool_call>').toolCall).toEqual({
+      name: 'run_js',
+      arguments: { code: '1+1' },
     });
   });
 
   it('shows no answer text when a tool is called, even with words around the call', () => {
-    const parsed = parseAgentOutput('<think>t</think>\nבודק. <tool_call>{"name":"notes","arguments":{"action":"list"}}</tool_call> רגע');
+    const parsed = parseAgentOutput('<think>t</think>\nבודק. <tool_call>{"name":"run_js","arguments":{"code":"1"}}</tool_call> רגע');
     expect(parsed.answer).toBe('');
-    expect(parsed.toolCall?.name).toBe('notes');
+    expect(parsed.toolCall?.name).toBe('run_js');
   });
 
   it('reads a thought whose closing tag is missing before a tool call', () => {
-    const parsed = parseAgentOutput('<think>צריך תאריך\n<tool_call>{"name":"get_datetime","arguments":{}}</tool_call>');
-    expect(parsed).toMatchObject({ thought: 'צריך תאריך', isThinking: false, answer: '' });
-    expect(parsed.toolCall).toEqual({ name: 'get_datetime', arguments: {} });
+    const parsed = parseAgentOutput('<think>צריך\n<tool_call>{"name":"run_js","arguments":{"code":"Date.now()"}}</tool_call>');
+    expect(parsed).toMatchObject({ thought: 'צריך', isThinking: false, answer: '' });
+    expect(parsed.toolCall).toEqual({ name: 'run_js', arguments: { code: 'Date.now()' } });
   });
 
   it('reads a thought whose opening tag is missing', () => {
@@ -111,27 +106,26 @@ describe('parseAgentOutput: tool call errors', () => {
   const call = (body: string): string => `<think>t</think>\n<tool_call>${body}</tool_call>`;
 
   it('invalid JSON', () => {
-    const parsed = parseAgentOutput(call('{"name": "calculator", "arguments": {expression: 2}}'));
+    const parsed = parseAgentOutput(call('{"name": "run_js", "arguments": {code: "1"}}'));
     expect(parsed).toMatchObject({ toolCall: null, toolCallError: 'Invalid JSON in tool call', answer: '', thought: 't' });
     expect(parseAgentOutput(call('')).toolCallError).toBe('Invalid JSON in tool call');
   });
 
   it('an unknown tool name', () => {
-    expect(parseAgentOutput(call('{"name": "web_search", "arguments": {}}'))).toMatchObject({
+    expect(parseAgentOutput(call('{"name": "calculator", "arguments": {}}'))).toMatchObject({
       toolCall: null,
-      toolCallError: 'Unknown tool "web_search"',
+      toolCallError: 'Unknown tool "calculator"',
     });
-    // Names that exist on every object are not tools.
     expect(parseAgentOutput(call('{"name": "constructor", "arguments": {}}')).toolCallError).toBe('Unknown tool "constructor"');
   });
 
   it('a wrong shape', () => {
-    expect(parseAgentOutput(call('["calculator"]')).toolCallError).toMatch(/JSON object/);
-    expect(parseAgentOutput(call('"calculator"')).toolCallError).toMatch(/JSON object/);
+    expect(parseAgentOutput(call('["run_js"]')).toolCallError).toMatch(/JSON object/);
+    expect(parseAgentOutput(call('"run_js"')).toolCallError).toMatch(/JSON object/);
     expect(parseAgentOutput(call('{"arguments": {}}')).toolCallError).toBe('Tool call has no "name"');
-    expect(parseAgentOutput(call('{"name": "calculator", "arguments": "2+2"}')).toolCallError).toMatch(/"arguments"/);
-    expect(parseAgentOutput(call('{"name": "calculator", "arguments": [1]}')).toolCallError).toMatch(/"arguments"/);
-    expect(parseAgentOutput(call('{"name": "calculator", "arguments": null}')).toolCallError).toMatch(/"arguments"/);
+    expect(parseAgentOutput(call('{"name": "run_js", "arguments": "code"}')).toolCallError).toMatch(/"arguments"/);
+    expect(parseAgentOutput(call('{"name": "run_js", "arguments": [1]}')).toolCallError).toMatch(/"arguments"/);
+    expect(parseAgentOutput(call('{"name": "run_js", "arguments": null}')).toolCallError).toMatch(/"arguments"/);
   });
 });
 
@@ -158,9 +152,9 @@ describe('parseAgentOutput: streaming', () => {
   it('is calling a tool inside an unclosed <tool_call>, with no tool call or error yet', () => {
     for (const raw of [
       '<think>t</think>\n<tool_call>',
-      '<think>t</think>\n<tool_call>{"name": "calc',
-      '<think>t</think>\n<tool_call>{"name":"calculator","arguments":{"expression":"1"}}',
-      '<think>t</think>\n<tool_call>{"name":"calculator","arguments":{"expression":"1"}}</tool_',
+      '<think>t</think>\n<tool_call>{"name": "run_j',
+      '<think>t</think>\n<tool_call>{"name":"run_js","arguments":{"code":"1"}}',
+      '<think>t</think>\n<tool_call>{"name":"run_js","arguments":{"code":"1"}}</tool_',
     ]) {
       expect(parseAgentOutput(raw)).toMatchObject({
         thought: 't',
@@ -174,7 +168,7 @@ describe('parseAgentOutput: streaming', () => {
   });
 
   it('walks through every prefix of a tool-call output without throwing', () => {
-    const raw = '<think>לחשב</think>\n<tool_call>{"name": "calculator", "arguments": {"expression": "3*4"}}</tool_call>';
+    const raw = '<think>לחשב</think>\n<tool_call>{"name": "run_js", "arguments": {"code": "3*4"}}</tool_call>';
     for (let i = 0; i <= raw.length; i++) {
       const parsed = parseAgentOutput(raw.slice(0, i));
       expect(parsed.toolCallError).toBeNull();
@@ -191,14 +185,14 @@ describe('parseAgentOutput: streaming', () => {
   });
 
   it('final: an unclosed tool call is used when its JSON is whole, and is an error otherwise', () => {
-    const whole = '<think>t</think>\n<tool_call>{"name":"calculator","arguments":{"expression":"1"}}';
+    const whole = '<think>t</think>\n<tool_call>{"name":"run_js","arguments":{"code":"1"}}';
     expect(parseAgentOutput(whole, { final: true })).toMatchObject({
-      toolCall: { name: 'calculator', arguments: { expression: '1' } },
+      toolCall: { name: 'run_js', arguments: { code: '1' } },
       isCallingTool: false,
       toolCallError: null,
     });
-    expect(parseAgentOutput(`${whole}</tool_c`, { final: true }).toolCall?.name).toBe('calculator');
-    expect(parseAgentOutput('<think>t</think>\n<tool_call>{"name":"calc', { final: true })).toMatchObject({
+    expect(parseAgentOutput(`${whole}</tool_c`, { final: true }).toolCall?.name).toBe('run_js');
+    expect(parseAgentOutput('<think>t</think>\n<tool_call>{"name":"run_j', { final: true })).toMatchObject({
       toolCall: null,
       isCallingTool: false,
       toolCallError: 'Invalid JSON in tool call',
@@ -212,7 +206,7 @@ describe('visibleAnswer', () => {
     expect(visibleAnswer('<think>hmm')).toBe('');
     expect(visibleAnswer('<think>hmm</think>\n')).toBe('');
     expect(visibleAnswer('<think>t</think>\n<tool_call>{"na')).toBe('');
-    expect(visibleAnswer('<think>t</think>\n<tool_call>{"name":"get_datetime","arguments":{}}</tool_call>')).toBe('');
+    expect(visibleAnswer('<think>t</think>\n<tool_call>{"name":"run_js","arguments":{"code":"1"}}</tool_call>')).toBe('');
     expect(visibleAnswer('<think>t</think>\n<tool_call>oops</tool_call>')).toBe('');
   });
 
@@ -248,21 +242,32 @@ describe('visibleAnswer', () => {
 });
 
 describe('formatToolResponse', () => {
-  it('wraps the JSON result in a named tag on its own lines', () => {
-    expect(formatToolResponse('calculator', { expression: '2+2', result: 4 })).toBe(
-      '<tool_response name="calculator">\n{"expression":"2+2","result":4}\n</tool_response>',
-    );
+  it('formats error-only as {"error":"..."}', () => {
+    expect(formatToolResponse({ error: 'boom' })).toBe('<tool_response>{"error":"boom"}</tool_response>');
   });
 
-  it('keeps Hebrew readable and serializes errors', () => {
-    expect(formatToolResponse('wikipedia_search', { title: 'ירושלים' })).toContain('{"title":"ירושלים"}');
-    expect(formatToolResponse('notes', { error: 'Note not found', id: 'n9' })).toBe(
-      '<tool_response name="notes">\n{"error":"Note not found","id":"n9"}\n</tool_response>',
-    );
+  it('formats result only', () => {
+    expect(formatToolResponse({ result: 42 })).toBe('<tool_response>{"result":42}</tool_response>');
+    expect(formatToolResponse({ result: 'hello' })).toBe('<tool_response>{"result":"hello"}</tool_response>');
+  });
+
+  it('formats result + logs', () => {
+    expect(formatToolResponse({ result: 42, logs: ['42'] })).toBe('<tool_response>{"result":42,"logs":["42"]}</tool_response>');
+  });
+
+  it('formats logs only', () => {
+    expect(formatToolResponse({ logs: ['hello', 'world'] })).toBe('<tool_response>{"logs":["hello","world"]}</tool_response>');
+  });
+
+  it('formats neither as {"result":null}', () => {
+    expect(formatToolResponse({})).toBe('<tool_response>{"result":null}</tool_response>');
+    expect(formatToolResponse(null)).toBe('<tool_response>{"result":null}</tool_response>');
+    expect(formatToolResponse(undefined)).toBe('<tool_response>{"result":null}</tool_response>');
   });
 
   it('is recognized as a tool response', () => {
-    expect(isToolResponse(formatToolResponse('notes', {}))).toBe(true);
+    expect(isToolResponse(formatToolResponse({ result: 42 }))).toBe(true);
+    expect(isToolResponse(formatToolResponse({ error: 'x' }))).toBe(true);
     expect(isToolResponse('שלום')).toBe(false);
   });
 });

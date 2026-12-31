@@ -26,7 +26,7 @@ import ortWasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
 
 import { extractGeneratedText } from './chat';
 import { generationConfig } from './generation';
-import { MODEL } from './models';
+import { AGENT_MODEL, CHAT_MODEL } from './models';
 import type { UiToWorker, WorkerToUi } from './protocol';
 import {
   attemptLoad,
@@ -200,7 +200,7 @@ async function handleLoad(message: Extract<UiToWorker, { type: 'load' }>): Promi
   const { loadId, modelId, forceWasm } = message;
   await disposeGenerator();
 
-  if (modelId !== MODEL.id) {
+  if (modelId !== CHAT_MODEL.id && modelId !== AGENT_MODEL.id) {
     post({ type: 'error', phase: 'load', loadId, message: `Unknown model "${modelId}".` });
     return;
   }

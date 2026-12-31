@@ -1,6 +1,10 @@
 /** Pure app-state reducer. No DOM or transformers imports. */
 import { EMPTY_TRACE, settleTrace, traceHasContent, type AgentTrace, type TracedMessage } from './agent/trace';
 import { applyProgress, EMPTY_PROGRESS, type FileProgressEvent, type ProgressState } from './progress';
+import type { AppMode } from './models';
+import { modelForMode } from './models';
+
+export type { AppMode } from './models';
 
 export type Status = 'idle' | 'loading' | 'ready' | 'generating' | 'error';
 
@@ -14,8 +18,14 @@ export interface AppState {
   status: Status;
   /** The model being loaded / loaded. */
   modelId: string;
+  /** The current mode (chat or agent). */
+  mode: AppMode;
   /** Assistant replies made in Agent Mode also carry their trace (thoughts, tool calls). */
   messages: TracedMessage[];
+  /** Saved messages for chat mode (when switching to agent). */
+  chatMessages: TracedMessage[];
+  /** Saved messages for agent mode (when switching to chat). */
+  agentMessages: TracedMessage[];
   progress: ProgressState;
   /** Load failure (status 'error') or a generation failure (status stays 'ready'). */
   error: string | null;
@@ -51,13 +61,17 @@ export type Action =
   /** `onWebGpu`: the model was running on WebGPU, so the next load uses WASM. */
   | { type: 'GENERATE_ERROR'; requestId: number; message: string; onWebGpu?: boolean }
   | { type: 'CLEAR' }
-  | { type: 'DISMISS_ERROR' };
+  | { type: 'DISMISS_ERROR' }
+  | { type: 'SWITCH_MODE'; mode: AppMode; modelId: string };
 
-export function initialState(modelId: string): AppState {
+export function initialState(mode: AppMode = 'chat'): AppState {
   return {
     status: 'idle',
-    modelId,
+    mode,
+    modelId: modelForMode(mode).id,
     messages: [],
+    chatMessages: [],
+    agentMessages: [],
     progress: EMPTY_PROGRESS,
     error: null,
     loadId: 0,
@@ -187,6 +201,26 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'DISMISS_ERROR':
       if (state.status === 'error') return state;
       return { ...state, error: null };
+
+    case 'SWITCH_MODE': {
+      if (action.mode === state.mode) return state;
+      const chatMessages = state.mode === 'chat' ? dropEmptyAssistantTail(state.messages) : state.chatMessages;
+      const agentMessages = state.mode === 'agent' ? dropEmptyAssistantTail(state.messages) : state.agentMessages;
+      const newMessages = action.mode === 'chat' ? chatMessages : agentMessages;
+      return {
+        ...state,
+        mode: action.mode,
+        modelId: action.modelId,
+        messages: [...newMessages],
+        chatMessages: [...chatMessages],
+        agentMessages: [...agentMessages],
+        status: 'idle',
+        progress: EMPTY_PROGRESS,
+        error: null,
+        lastStats: null,
+        requestId: state.requestId + 1,
+      };
+    }
   }
 }
 

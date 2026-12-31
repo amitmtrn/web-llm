@@ -7,7 +7,7 @@ import type { GenerationOptions } from './protocol';
 export const GENERATION_DEFAULTS = Object.freeze({
   /** 0 = greedy decoding: deterministic, and the setting the model was verified with. */
   temperature: 0,
-  maxNewTokens: 200,
+  maxNewTokens: 256,
   /** Only used when sampling (temperature > 0). */
   topP: 0.9,
   /** Only used when sampling (temperature > 0). */
@@ -25,7 +25,7 @@ export const GENERATION_DEFAULTS = Object.freeze({
  * Agent Mode writes a thought and then a tool call or the answer in one generation, so
  * it never runs with fewer new tokens than this, whatever the Max new tokens setting is.
  */
-export const AGENT_MIN_NEW_TOKENS = 300;
+export const AGENT_MIN_NEW_TOKENS = 384;
 
 /** The options for one generation of the agent loop: only the token limit may be raised. */
 export function agentGenerationOptions(options: GenerationOptions): GenerationOptions {

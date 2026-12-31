@@ -9,10 +9,10 @@ import {
 } from '../src/generation';
 
 describe('generation defaults', () => {
-  it('are greedy, 200 new tokens, repetition penalty 1.1, n-gram blocking off', () => {
+  it('are greedy, 256 new tokens, repetition penalty 1.1, n-gram blocking off', () => {
     expect(GENERATION_DEFAULTS).toMatchObject({
       temperature: 0,
-      maxNewTokens: 200,
+      maxNewTokens: 256,
       repetitionPenalty: 1.1,
       noRepeatNgramSize: 0,
     });
@@ -35,7 +35,7 @@ describe('generationConfig', () => {
 
   it('is greedy by default, with do_sample passed explicitly', () => {
     expect(generationConfig(defaults)).toEqual({
-      max_new_tokens: 200,
+      max_new_tokens: 256,
       do_sample: false,
       repetition_penalty: 1.1,
     });
@@ -77,22 +77,22 @@ describe('generationConfig', () => {
 describe('agent mode generation', () => {
   const defaults = { temperature: GENERATION_DEFAULTS.temperature, maxNewTokens: GENERATION_DEFAULTS.maxNewTokens };
 
-  it('gives each step at least 300 new tokens, so a thought plus a tool call or answer fits', () => {
-    expect(AGENT_MIN_NEW_TOKENS).toBe(300);
+  it('gives each step at least 384 new tokens, so a thought plus a tool call or answer fits', () => {
+    expect(AGENT_MIN_NEW_TOKENS).toBe(384);
     expect(AGENT_MIN_NEW_TOKENS).toBeGreaterThan(GENERATION_DEFAULTS.maxNewTokens);
     expect(AGENT_MIN_NEW_TOKENS).toBeLessThanOrEqual(MAX_NEW_TOKENS_RANGE.max);
-    expect(agentGenerationOptions(defaults)).toEqual({ temperature: 0, maxNewTokens: 300 });
-    expect(agentGenerationOptions({ temperature: 0, maxNewTokens: 16 }).maxNewTokens).toBe(300);
+    expect(agentGenerationOptions(defaults)).toEqual({ temperature: 0, maxNewTokens: 384 });
+    expect(agentGenerationOptions({ temperature: 0, maxNewTokens: 16 }).maxNewTokens).toBe(384);
   });
 
   it('keeps a higher limit the user chose, and the temperature', () => {
     expect(agentGenerationOptions({ temperature: 0.7, maxNewTokens: 1024 })).toEqual({ temperature: 0.7, maxNewTokens: 1024 });
-    expect(agentGenerationOptions({ temperature: 0, maxNewTokens: Number.NaN }).maxNewTokens).toBe(300);
+    expect(agentGenerationOptions({ temperature: 0, maxNewTokens: Number.NaN }).maxNewTokens).toBe(384);
   });
 
   it('stays greedy with repetition penalty 1.1', () => {
     expect(generationConfig(agentGenerationOptions(defaults))).toEqual({
-      max_new_tokens: 300,
+      max_new_tokens: 384,
       do_sample: false,
       repetition_penalty: 1.1,
     });
@@ -100,7 +100,7 @@ describe('agent mode generation', () => {
 
   it('does not change its input or the plain-chat defaults', () => {
     agentGenerationOptions(defaults);
-    expect(defaults.maxNewTokens).toBe(200);
-    expect(GENERATION_DEFAULTS.maxNewTokens).toBe(200);
+    expect(defaults.maxNewTokens).toBe(256);
+    expect(GENERATION_DEFAULTS.maxNewTokens).toBe(256);
   });
 });

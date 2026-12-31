@@ -1,21 +1,19 @@
 /**
- * The agent's text format: the system prompt the model was fine-tuned with, and the
- * parser / formatter for what it writes and reads. Pure logic. No DOM or transformers imports.
+ * The agent's text format: the system prompt, parser, and formatter.
+ * Pure logic. No DOM or transformers imports.
  */
 
 /** Verbatim the system prompt of the model's SFT training data. Do not reword or reflow it. */
 export const AGENT_SYSTEM_PROMPT = [
-  'אתה עוזר בדפדפן. ענה בשפת המשתמש. כלים:',
-  'wikipedia_search {"query": string, "lang": "he" | "en"}',
-  'calculator {"expression": string}',
-  'get_datetime {}',
-  'fetch_url {"url": string}',
-  'notes {"action": "add" | "list" | "search" | "delete", "text"?: string, "query"?: string, "id"?: string}',
-  'פתח כל תשובה במחשבה קצרה: <think>...</think> ושורה חדשה.',
-  'לכלי כתוב רק <tool_call>{"name": "...", "arguments": {...}}</tool_call>, אחרת את התשובה.',
+  'You are a helpful assistant with one tool: run_js.',
+  'Always think briefly inside <think>...</think> before answering or calling the tool.',
+  'To run JavaScript in a sandboxed worker, output:',
+  '<tool_call>{"name": "run_js", "arguments": {"code": "..."}}</tool_call>',
+  'Use run_js for exact math, date/time calculations, string/array/data processing, unit conversions, and logic checks. Return a value or use console.log(). The sandbox has no DOM or network.',
+  'For general knowledge, explanations, writing, or conversation that do not need computation, answer directly without calling run_js.',
 ].join('\n');
 
-export const TOOL_NAMES = ['wikipedia_search', 'calculator', 'get_datetime', 'fetch_url', 'notes'] as const;
+export const TOOL_NAMES = ['run_js'] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 
 export const isToolName = (name: unknown): name is ToolName =>
@@ -27,25 +25,15 @@ export interface ToolCall {
 }
 
 export interface ParsedAgentOutput {
-  /** Text inside `<think>…</think>` (so far, while the tag is still open). */
   thought: string;
-  /** The tool the model asked for, or null. */
   toolCall: ToolCall | null;
-  /** Set when a `<tool_call>` was written but could not be used (bad JSON, unknown tool). */
   toolCallError: string | null;
-  /** The visible answer: the text after `</think>`, or all of it when there are no tags. Empty with a tool call. */
   answer: string;
-  /** Inside a `<think>` that is not closed yet (streaming). */
   isThinking: boolean;
-  /** Inside a `<tool_call>` that is not closed yet (streaming). */
   isCallingTool: boolean;
 }
 
 export interface ParseOptions {
-  /**
-   * The output is complete (generation ended), so nothing more will arrive: an unclosed
-   * `<think>` or `<tool_call>` is then judged as it stands and not reported as in progress.
-   */
   final?: boolean;
 }
 
@@ -54,7 +42,6 @@ const THINK_CLOSE = '</think>';
 const CALL_OPEN = '<tool_call>';
 const CALL_CLOSE = '</tool_call>';
 
-/** Removes a trailing piece of text that may be the start of one of `tags` (e.g. `</thi`). */
 function stripPartialTag(text: string, tags: readonly string[]): string {
   let cut = 0;
   for (const tag of tags) {
@@ -87,11 +74,6 @@ function parseToolCall(body: string): { call: ToolCall } | { error: string } {
   return { call: { name, arguments: args as Record<string, unknown> } };
 }
 
-/**
- * Parses what the model wrote, complete or still streaming:
- * `<think>thought</think>\n` followed by either `<tool_call>{…}</tool_call>` or the answer.
- * It never throws, whatever the text is.
- */
 export function parseAgentOutput(raw: string, options: ParseOptions = {}): ParsedAgentOutput {
   const final = options.final === true;
   let thought = '';
@@ -102,14 +84,12 @@ export function parseAgentOutput(raw: string, options: ParseOptions = {}): Parse
   const thoughtStart = open === -1 ? 0 : open + THINK_OPEN.length;
   const close = raw.indexOf(THINK_CLOSE, thoughtStart);
   if (close !== -1) {
-    // Also covers a `</think>` whose opening tag is missing: the text before it is the thought.
     thought = raw.slice(thoughtStart, close);
     rest = raw.slice(close + THINK_CLOSE.length);
   } else if (open !== -1) {
     const body = raw.slice(thoughtStart);
     const call = body.indexOf(CALL_OPEN);
     if (call !== -1) {
-      // The model forgot `</think>` and went straight to the tool call.
       thought = body.slice(0, call);
       rest = body.slice(call);
     } else {
@@ -129,7 +109,6 @@ export function parseAgentOutput(raw: string, options: ParseOptions = {}): Parse
     if (callClose === -1 && !final) {
       isCallingTool = true;
     } else {
-      // At the end of generation a call whose closing tag is missing is still used if its JSON is whole.
       const body = callClose === -1 ? stripPartialTag(rest.slice(bodyStart), [CALL_CLOSE]) : rest.slice(bodyStart, callClose);
       const parsed = parseToolCall(body.trim());
       if ('call' in parsed) toolCall = parsed.call;
@@ -147,21 +126,34 @@ export function parseAgentOutput(raw: string, options: ParseOptions = {}): Parse
   };
 }
 
-/**
- * The part of a streaming output that is safe to show as the answer right now: empty
- * while thinking or calling a tool, and never ending in what may be the start of a tag.
- * While only more text arrives, each value is a prefix of the next one; if a tool call
- * shows up after some answer text, it goes back to empty.
- */
 export function visibleAnswer(raw: string): string {
   const parsed = parseAgentOutput(raw);
   if (parsed.isThinking || parsed.isCallingTool || parsed.toolCall !== null || parsed.toolCallError !== null) return '';
   return stripPartialTag(parsed.answer, [THINK_OPEN, CALL_OPEN]).trimEnd();
 }
 
-/** The user-turn message that carries a tool's result back to the model. */
-export function formatToolResponse(toolName: string, result: unknown): string {
-  return `<tool_response name="${toolName}">\n${JSON.stringify(result)}\n</tool_response>`;
+/**
+ * Formats a tool result as `<tool_response>{json}</tool_response>`.
+ * Schema:
+ *   - error only → `{"error":"..."}`
+ *   - result + logs → `{"result":...,"logs":[...]}`
+ *   - result only → `{"result":...}`
+ *   - logs only → `{"logs":[...]}`
+ *   - neither → `{"result":null}`
+ */
+export function formatToolResponse(result: unknown): string {
+  if (result !== null && typeof result === 'object' && !Array.isArray(result)) {
+    const r = result as Record<string, unknown>;
+    if (typeof r['error'] === 'string') {
+      return `<tool_response>${JSON.stringify({ error: r['error'] })}</tool_response>`;
+    }
+    const hasResult = r['result'] !== undefined;
+    const logs = Array.isArray(r['logs']) && (r['logs'] as unknown[]).length > 0 ? r['logs'] as string[] : null;
+    if (hasResult && logs) return `<tool_response>${JSON.stringify({ result: r['result'], logs })}</tool_response>`;
+    if (hasResult) return `<tool_response>${JSON.stringify({ result: r['result'] })}</tool_response>`;
+    if (logs) return `<tool_response>${JSON.stringify({ logs })}</tool_response>`;
+  }
+  return `<tool_response>${JSON.stringify({ result: null })}</tool_response>`;
 }
 
 export const isToolResponse = (content: string): boolean => content.trimStart().startsWith('<tool_response');

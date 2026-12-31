@@ -1,70 +1,70 @@
-# web-llm · Hebrew Gemma 3 1B Agent
+# web-llm · Hebrew Gemma 3 1B
 
-Chat in Hebrew with a small language model that runs **entirely in your browser**. No server, no API key. The
-model never sends what you type anywhere; in [Agent Mode](#agent-mode-thinking--tools) two of its tools
-(Wikipedia search, URL fetching) make requests from your browser to the sites they read.
+Chat in Hebrew with a small language model that runs **entirely in your browser**. No server, no API key.
+Two modes are chosen with the **Chat | Agent (JS)** switch in the header.
 
 **Live:** https://amitmtrn.github.io/web-llm/
 
-## The model
+## The models
 
-The app has exactly one model: **Hebrew Gemma 3 1B Agent (4-bit/8-bit)**, Amit's fine-tune of Gemma 3 1B for Hebrew chat,
-exported to ONNX for Transformers.js.
+The app has two models, one per mode:
 
-- **Hosted on the Hugging Face Hub:**
-  [`amit7000/hebrew-gemma-3-1b-agent-onnx`](https://huggingface.co/amit7000/hebrew-gemma-3-1b-agent-onnx). The browser downloads
-  it from `https://huggingface.co/amit7000/hebrew-gemma-3-1b-agent-onnx/resolve/main/…`. No model file is committed to
-  this repository, so the GitHub Pages site itself stays small.
-- **Chunked external data.** The weights are a small graph file, `onnx/model_q4.onnx`, plus ten external-data
-  chunks: `onnx/model_q4.onnx_data` and `_data_1` … `_data_9`. Transformers.js fetches and joins them. With the
-  tokenizer and the small config files the download is about **854 MB**.
-- **Hybrid q4/int8, despite the file name.** The weights mix 4-bit and 8-bit (int8) quantization. The file is called
-  `model_q4.onnx` so that `dtype: 'q4'` resolves to it; the UI says "4-bit/8-bit".
-- **It is small.** Expect fluent Hebrew and facts that can be wrong.
-- **Gemma license.** The model is a Gemma derivative; using it is subject to the
-  [Gemma Terms of Use](https://ai.google.dev/gemma/terms).
+| Mode | Hub repo | Label | Size |
+| --- | --- | --- | --- |
+| Chat | [`amit7000/hebrew-gemma-3-1b-onnx`](https://huggingface.co/amit7000/hebrew-gemma-3-1b-onnx) | Hebrew Gemma 3 1B | ~863 MB |
+| Agent (JS) | [`amit7000/hebrew-gemma-3-1b-js-agent-onnx`](https://huggingface.co/amit7000/hebrew-gemma-3-1b-js-agent-onnx) | Hebrew Gemma 3 1B JS Agent | ~854 MB |
+
+Both are Amit's fine-tunes of Gemma 3 1B for Hebrew chat, exported to ONNX for Transformers.js, with hybrid
+4-bit/8-bit quantization. The browser downloads the active mode's model from the Hugging Face Hub. No model file
+is committed to this repository. Each model is a small graph file, `onnx/model_q4.onnx`, plus ten external-data
+chunks; Transformers.js fetches and joins them. Switching modes downloads a different model.
+
+**Gemma license.** Both models are Gemma derivatives; using them is subject to the
+[Gemma Terms of Use](https://ai.google.dev/gemma/terms).
 
 ### Generation defaults
 
-Chosen for this model (`src/generation.ts`):
+Chosen for these models (`src/generation.ts`):
 
 | Setting | Default | Notes |
 | --- | --- | --- |
 | Decoding | greedy (`do_sample: false`) | passed explicitly, so the model's own `generation_config.json` cannot switch sampling on |
 | `repetition_penalty` | 1.1 | stops repetition loops without making the model ramble |
 | `no_repeat_ngram_size` | off (0) | not sent to the pipeline; see below |
-| `max_new_tokens` | 200 | **Settings → Max new tokens**. Agent Mode uses at least 300 per step |
-| System prompt | none in plain chat | Agent Mode always sends its own fixed prompt (below) |
+| `max_new_tokens` | 256 | **Settings → Max new tokens**. Agent (JS) mode uses at least 384 per step |
+| System prompt | none in Chat mode | Agent (JS) mode always sends its own fixed prompt (below) |
 
 **Settings → Temperature** is 0 (greedy) by default. Raising it switches to sampling with that temperature,
 `top_p` 0.9 and `top_k` 64 (repetition penalty unchanged). A system prompt can be typed in
-**Settings**; it is empty by default.
+**Settings** in Chat mode; it is empty by default and hidden in Agent (JS) mode.
 
 `no_repeat_ngram_size` works on sub-word tokens, and on the 1B model it distorted Hebrew spelling to avoid a
 repeat. It is therefore disabled: when it is 0, `generationConfig()` leaves the argument out altogether, and
 `repetition_penalty` 1.1 handles loops.
 
-## Agent Mode (thinking + tools)
+## Chat mode
 
-The **סוכן + חשיבה** switch in the header (on by default, remembered in `localStorage`) turns the chat into a small
-agent: the model first writes a short thought, then either calls one of five tools that run in your browser or
-answers. Switch it off for **plain chat**: no agent prompt, no tool loop, one generation per reply, with the
-optional system prompt from Settings.
+**Chat** in the header switch loads `amit7000/hebrew-gemma-3-1b-onnx`. Each reply is one generation, streamed
+straight into the bubble. No agent loop, no tools. An optional system prompt from **Settings** is prepended as
+a system message.
+
+## Agent (JS) mode
+
+**Agent (JS)** in the header switch loads `amit7000/hebrew-gemma-3-1b-js-agent-onnx`. The model first writes a
+short thought, then either calls `run_js` or answers directly.
 
 ### The format
 
-Agent Mode always sends this system prompt (`AGENT_SYSTEM_PROMPT` in `src/agent/format.ts`). It is the prompt of the
-model's fine-tuning data, character for character, and a test pins it:
+Agent (JS) mode always sends this system prompt (`AGENT_SYSTEM_PROMPT` in `src/agent/format.ts`). It is the
+prompt of the model's fine-tuning data, character for character, and a test pins it:
 
 ```
-אתה עוזר בדפדפן. ענה בשפת המשתמש. כלים:
-wikipedia_search {"query": string, "lang": "he" | "en"}
-calculator {"expression": string}
-get_datetime {}
-fetch_url {"url": string}
-notes {"action": "add" | "list" | "search" | "delete", "text"?: string, "query"?: string, "id"?: string}
-פתח כל תשובה במחשבה קצרה: <think>...</think> ושורה חדשה.
-לכלי כתוב רק <tool_call>{"name": "...", "arguments": {...}}</tool_call>, אחרת את התשובה.
+You are a helpful assistant with one tool: run_js.
+Always think briefly inside <think>...</think> before answering or calling the tool.
+To run JavaScript in a sandboxed worker, output:
+<tool_call>{"name": "run_js", "arguments": {"code": "..."}}</tool_call>
+Use run_js for exact math, date/time calculations, string/array/data processing, unit conversions, and logic checks. Return a value or use console.log(). The sandbox has no DOM or network.
+For general knowledge, explanations, writing, or conversation that do not need computation, answer directly without calling run_js.
 ```
 
 One turn then looks like this (roles as the model sees them):
@@ -72,34 +72,37 @@ One turn then looks like this (roles as the model sees them):
 ```
 user       כמה זה 12 כפול 12?
 assistant  <think>צריך לחשב.</think>
-           <tool_call>{"name": "calculator", "arguments": {"expression": "12*12"}}</tool_call>
-user       <tool_response name="calculator">
-           {"expression":"12*12","result":144}
-           </tool_response>
+           <tool_call>{"name": "run_js", "arguments": {"code": "12 * 12"}}</tool_call>
+user       <tool_response>{"result":144}</tool_response>
 assistant  <think>יש תוצאה.</think>
            התוצאה היא 144.
 ```
 
-`parseAgentOutput()` reads the model's text, also while it streams (an open `<think>` or `<tool_call>`, a tag that
-is half written); `formatToolResponse()` writes the tool result message. Both are pure functions.
+`parseAgentOutput()` reads the model's text, also while it streams (an open `<think>` or `<tool_call>`, a tag
+that is half written); `formatToolResponse()` writes the tool result message. Both are pure functions.
 
-### The five tools
+### The `run_js` tool
 
-All of them run on the page, take an `AbortSignal`, and never throw: a failure is a JSON object with an `error`
-field that goes back to the model like any other result (`src/agent/tools.ts`).
+`run_js` runs JavaScript in a sandboxed Web Worker (`src/agent/jsSandbox.ts`, `src/agent/jsWorker.ts`).
+It never throws: a failure comes back as `{ "error": "..." }` like any other result.
 
-| Tool | Arguments | Returns | Notes |
-| --- | --- | --- | --- |
-| `wikipedia_search` | `query`, `lang` (`"he"` default, or `"en"`) | `{ title, extract, url }` | MediaWiki `opensearch` (top 3, `origin=*`), then the REST page summary, or the `extracts` API if that fails. Summary cut to ~500 characters. Nothing found: `{ error: "No Wikipedia article found", query, lang }` |
-| `calculator` | `expression` | `{ result }` | Its own recursive-descent parser (`src/agent/calculator.ts`); no `eval`, no `new Function`. `+ - * / % ** ^`, unary signs, parentheses, `pi`, `e`, `sqrt abs round floor ceil sin cos tan log ln pow min max` (`log` is base 10; trigonometry in radians). `0.1 + 0.2` is `0.3`. Division by zero, a non-finite result or a syntax error: `{ error, expression }` |
-| `get_datetime` | none | `{ iso, date, time, weekday, timezone, utcOffset }` | The browser's local time, e.g. `2026-12-31T14:05:09+02:00`, `Thursday`, `Asia/Jerusalem`. The weekday is in English |
-| `fetch_url` | `url` | `{ status, content_type, text }` (plus `truncated: true` when cut) | `http:` / `https:` only, no cookies sent, 10 s timeout. HTML is reduced to its text (no scripts, styles or tags), JSON is compacted; cut to ~800 characters. Most sites do not allow cross-origin reads, which comes back as `{ error: "CORS_BLOCKED", … }`; an HTTP error as `{ error: "HTTP_ERROR", status, url }` |
-| `notes` | `action` (`add` / `list` / `search` / `delete`), `text`, `query`, `id` | `add`: `{ ok, id: "n1", text }` · `list`: `{ notes, count }` · `search`: `{ query, matches, count }` · `delete`: `{ ok, deletedId }` or `{ error: "Note not found", id }` | Kept in `localStorage` under `web-llm-agent-notes-v1`. Search is a case-insensitive substring match. They survive **Clear** and page reloads |
+| Aspect | Detail |
+| --- | --- |
+| Argument | `{"code": "..."}` — a string of JavaScript |
+| Timeout | 5 s |
+| Output limit | 2 000 characters (serialized JSON); truncated if exceeded |
+| `console.log` | captured and returned in `logs` |
+| Blocked globals | `fetch`, `XMLHttpRequest`, `importScripts`, `WebSocket`, `EventSource`, `caches`, `indexedDB`, `navigator`, `BroadcastChannel`, `postMessage`, `self`, `globalThis`, `window`, `document`, `close` |
 
-A `wikipedia_search` call has the same 10 s limit for all of its requests together. `wikipedia_search` and `fetch_url` are the only parts of the app that
-contact a site other than the Hugging Face Hub, and they send only the query or the URL the model wrote. Because
-the model chooses what to fetch and reads what comes back, treat text from web pages as untrusted: a page can try
-to steer the model. `fetch_url` cannot read anything the browser would not let any web page read.
+The `<tool_response>` JSON shapes (`formatToolResponse()` in `src/agent/format.ts`):
+
+| Situation | Shape |
+| --- | --- |
+| error | `{"error":"..."}` |
+| result + logs | `{"result":...,"logs":[...]}` |
+| result only | `{"result":...}` |
+| logs only | `{"logs":[...]}` |
+| neither | `{"result":null}` |
 
 ### The loop
 
@@ -109,26 +112,26 @@ to steer the model. `fetch_url` cannot read anything the browser would not let a
    a tool call) goes to the reply bubble.
 2. A valid `<tool_call>`: run the tool, append the assistant message and the `<tool_response>` as a user message,
    and generate again.
-3. A `<tool_call>` that cannot be used (broken JSON, unknown tool): the error is fed back once the same way; a second
-   one ends the turn with a short note.
-4. If the fourth generation still asks for a tool, it is not run and the reply is a note saying the step limit was
-   reached.
+3. A `<tool_call>` that cannot be used (broken JSON, unknown tool): the error is fed back once the same way; a
+   second one ends the turn with a short note.
+4. If the fourth generation still asks for a tool, it is not run and the reply is a note saying the step limit
+   was reached.
 
 **Stop** interrupts the generation and aborts a tool that is running. The loop gets the model and the tools as
 callbacks, so it is tested in plain Node with a scripted model.
 
-Each step is generated with greedy decoding and `repetition_penalty` 1.1 like plain chat, and with at least 300 new
-tokens (`AGENT_MIN_NEW_TOKENS`), so a thought plus a tool call or an answer is not cut off; a higher **Max new
-tokens** setting is respected.
+Each step is generated with greedy decoding and `repetition_penalty` 1.1 like plain chat, and with at least 384
+new tokens (`AGENT_MIN_NEW_TOKENS`), so a thought plus a tool call or an answer is not cut off; a higher **Max
+new tokens** setting is respected.
 
-Later turns see earlier agent replies as they happened: tool calls, tool responses and the final message with its
-thought (`buildAgentHistory()` in `src/agent/trace.ts`), trimmed like plain history.
+Later turns see earlier agent replies as they happened: tool calls, tool responses and the final message with
+its thought (`buildAgentHistory()` in `src/agent/trace.ts`), trimmed like plain history.
 
 ### In the UI
 
 - Above an agent reply there is a collapsible trace, a `<details class="agent-trace">`: each step's thought, the
   tool call with its arguments and the result (errors in red). It is open while the model thinks and runs tools,
-  and closes when the answer starts; its summary reads "חשיבה" or e.g. "חשיבה · 1 כלי (wikipedia_search)".
+  and closes when the answer starts; its summary reads "חשיבה" or e.g. "חשיבה · 1 כלי (run_js)".
 - The answer streams into the bubble below it, right-to-left for Hebrew like every message.
 - 🔊 reads **only the final answer**. Thoughts, tool calls and tool results are never spoken.
 - The tokens/second figure under the composer counts all steps of the reply, over the time spent generating.
@@ -182,8 +185,9 @@ thought (`buildAgentHistory()` in `src/agent/trace.ts`), trimmed like plain hist
   ```
 
   and calls
-  `pipeline('text-generation', 'amit7000/hebrew-gemma-3-1b-agent-onnx', { device, dtype: 'q4', progress_callback })`
-  with `device` being `'webgpu'` or `'wasm'`.
+  `pipeline('text-generation', modelId, { device, dtype: 'q4', progress_callback })`
+  with `device` being `'webgpu'` or `'wasm'` and `modelId` being the Chat or Agent (JS) repo depending on the
+  active mode.
 - **Download progress** — before downloading, Transformers.js reads each file's size from the Hub with a 1-byte
   Range request, then downloads the file once; the progress bar adds the files up by bytes.
 - **Web Worker** — the pipeline lives in `src/worker.ts`, so downloading, compiling and generating never block the
@@ -209,8 +213,8 @@ thought (`buildAgentHistory()` in `src/agent/trace.ts`), trimmed like plain hist
   small `.mjs` loader. The worker points `env.backends.onnx.wasm.wasmPaths` at them. The build is chosen once per
   worker. If the WebGPU attempt fails, the worker is not reused (ONNX Runtime is left unusable in it): the page
   starts a new worker, which loads the model on WASM with the CPU-only build. The only third-party requests
-  go to the Hugging Face Hub: the chat model when you press **Load model**, and the text-to-speech models (below) on
-  the first click of a 🔊 button.
+  go to the Hugging Face Hub: the chat or agent model when you press **Load model**, and the text-to-speech models
+  (below) on the first click of a 🔊 button.
 
 ## Read aloud (Hebrew text-to-speech)
 
@@ -266,9 +270,9 @@ sentence starts, and longer on phones.
   tokens/second of the last reply is shown under the composer. The WebGPU path could not be measured on the
   development machine; on WebGPU the first reply after loading also waits for shader compilation.
 - After the download, the model still has to be initialized from the browser cache on every load.
-- You need enough free memory: the 854 MB of files plus working memory, so expect a few GB for the tab.
+- You need enough free memory: ~854–863 MB of files plus working memory, so expect a few GB for the tab.
   Low-memory phones may fail to load it.
-- Settings (Agent Mode on/off, system prompt, temperature, max new tokens, read-aloud voice) are remembered in `localStorage`.
+- Settings (mode, system prompt, temperature, max new tokens, read-aloud voice) are remembered in `localStorage`.
 
 ## Run locally
 
@@ -294,13 +298,14 @@ src/state.ts          app state reducer (idle / loading / ready / generating / e
 src/progress.ts       download progress aggregation across files
 src/runtime.ts        backend selection: WebGPU detection, fallback to WASM, WASM thread count, badge text
 src/coi.ts            cross-origin isolation: service worker registration and the reload-once guard
-src/models.ts         the one model (Hub repo id, label, size, chunks) and its Hugging Face URLs
+src/models.ts         the two models (Hub repo id, label, size, chunks) and their Hugging Face URLs
 src/generation.ts     generation defaults and the arguments passed to the pipeline
-src/agent/format.ts   Agent Mode: the system prompt, parsing <think> / <tool_call>, formatting <tool_response>
-src/agent/loop.ts     Agent Mode: the generate -> tool -> generate loop (runAgentTurn)
-src/agent/tools.ts    Agent Mode: wikipedia_search, get_datetime, fetch_url, notes, and the tool dispatcher
-src/agent/calculator.ts  Agent Mode: the calculator tool's expression parser
-src/agent/trace.ts    Agent Mode: the trace shown above a reply, and replaying it as history
+src/agent/format.ts   Agent (JS) mode: the system prompt, parsing <think> / <tool_call>, formatting <tool_response>
+src/agent/loop.ts     Agent (JS) mode: the generate -> tool -> generate loop (runAgentTurn)
+src/agent/tools.ts    Agent (JS) mode: run_js and the tool dispatcher
+src/agent/jsSandbox.ts  Agent (JS) mode: sandboxed JS execution (new Function, console capture, output limit)
+src/agent/jsWorker.ts   Agent (JS) mode: Web Worker wrapper around jsSandbox, with timeout
+src/agent/trace.ts    Agent (JS) mode: the trace shown above a reply, and replaying it as history
 src/tts/worker.ts     Web Worker: text -> phonemes -> Piper voice (onnxruntime-web WASM, single-threaded)
 src/tts/controller.ts UI side of speech: worker wiring, Web Audio playback queue, system-voice fallback
 src/tts/protocol.ts   typed UI ⇄ TTS worker messages
@@ -344,7 +349,8 @@ are copied to the site root, `/web-llm/`. Nothing needs to be configured on GitH
   `public/tts/` (`piper_phonemize.js`, `.wasm`, `.data`) comes unmodified from the npm package
   [`@diffusionstudio/piper-wasm`](https://www.npmjs.com/package/@diffusionstudio/piper-wasm) 1.0.0 (MIT packaging).
 - [Gemma 3 1B](https://huggingface.co/google/gemma-3-1b-it) by Google, fine-tuned for Hebrew and published as
-  [`amit7000/hebrew-gemma-3-1b-agent-onnx`](https://huggingface.co/amit7000/hebrew-gemma-3-1b-agent-onnx); use of the model is
-  subject to the [Gemma Terms of Use](https://ai.google.dev/gemma/terms).
+  [`amit7000/hebrew-gemma-3-1b-onnx`](https://huggingface.co/amit7000/hebrew-gemma-3-1b-onnx) and
+  [`amit7000/hebrew-gemma-3-1b-js-agent-onnx`](https://huggingface.co/amit7000/hebrew-gemma-3-1b-js-agent-onnx);
+  use of the models is subject to the [Gemma Terms of Use](https://ai.google.dev/gemma/terms).
 - [Transformers.js](https://github.com/huggingface/transformers.js) and
   [ONNX Runtime Web](https://onnxruntime.ai/) run the models.
