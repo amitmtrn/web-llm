@@ -29,10 +29,10 @@ import { generationConfig } from './generation';
 import { MODEL } from './models';
 import type { UiToWorker, WorkerToUi } from './protocol';
 import {
+  attemptLoad,
   backendOrder,
   detectWebGpu,
   DTYPE,
-  loadWithFallback,
   wasmThreadCount,
   type Backend,
   type BackendInfo,
@@ -79,7 +79,7 @@ if (onnxWasm) {
  * onnxruntime-web instantiates its WebAssembly module once per worker, on the first
  * session, and Transformers.js pre-loads it once. So the build is chosen once: the
  * WebGPU-capable one if WebGPU will be tried, the smaller CPU one otherwise. A WASM
- * fallback after a failed WebGPU attempt keeps running on the WebGPU-capable build.
+ * fallback after a failed WebGPU attempt runs in a new worker, so it gets the CPU one.
  */
 let runtimeConfigured = false;
 function configureRuntime(first: Backend): void {
@@ -214,10 +214,14 @@ async function handleLoad(message: Extract<UiToWorker, { type: 'load' }>): Promi
     }
     const order = backendOrder(support.available, forceWasm === true);
     configureRuntime(order[0]!);
-    const result = await loadWithFallback(order, (device) => createGenerator(modelId, loadId, device), {
-      onFallback: (failed, error, next) => console.warn(`[worker] ${failed} failed, falling back to ${next}`, error),
-      shouldContinue: () => loadId === latestLoadId,
-    });
+    const result = await attemptLoad(order, (device) => createGenerator(modelId, loadId, device));
+    if (result.kind === 'fallback') {
+      // Not retried here: after a failed WebGPU attempt onnxruntime-web stays broken in
+      // this worker (even reading the cached model fails). The UI starts a new worker.
+      console.warn(`[worker] ${result.failed} failed, asking for a fresh worker on ${result.next}`, result.error);
+      if (loadId === latestLoadId) post({ type: 'fallback', loadId, reason: result.reason });
+      return;
+    }
     const loaded = result.value;
     if (loadId !== latestLoadId) {
       await loaded.dispose().catch(() => undefined);
@@ -225,8 +229,7 @@ async function handleLoad(message: Extract<UiToWorker, { type: 'load' }>): Promi
     }
     makeInterruptible(loaded);
     generator = loaded;
-    const skipped = forceWasm === true ? 'turned off with ?backend=wasm' : support.reason;
-    const fallbackReason = result.backend === 'wasm' ? (result.fallbackReason ?? skipped) : undefined;
+    const fallbackReason = result.backend === 'wasm' ? (message.fallbackReason ?? support.reason) : undefined;
     const backend: BackendInfo = {
       device: result.backend,
       // onnxruntime-web lowers numThreads itself if threads turn out to be unusable.

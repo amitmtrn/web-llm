@@ -1,13 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  attemptLoad,
+  backendFailureReason,
   backendOrder,
   backendTooltip,
   describeBackend,
   describePendingBackend,
   detectWebGpu,
   DTYPE,
+  FORCED_WASM_REASON,
   forceWasmFromSearch,
-  loadWithFallback,
+  loadBackendRequest,
   MAX_WASM_THREADS,
   onnxFileName,
   TTS_NUM_THREADS,
@@ -84,58 +87,67 @@ describe('backendOrder', () => {
   });
 });
 
-describe('loadWithFallback', () => {
+describe('attemptLoad', () => {
   it('returns the first backend when it works', async () => {
     const create = vi.fn(async (backend: Backend) => `model on ${backend}`);
-    expect(await loadWithFallback(['webgpu', 'wasm'], create)).toEqual({ backend: 'webgpu', value: 'model on webgpu' });
+    expect(await attemptLoad(['webgpu', 'wasm'], create)).toEqual({
+      kind: 'loaded',
+      backend: 'webgpu',
+      value: 'model on webgpu',
+    });
     expect(create).toHaveBeenCalledTimes(1);
   });
 
-  it('falls back to WASM when WebGPU fails, and says why', async () => {
-    const onFallback = vi.fn();
-    const failure = new Error('shader compilation failed');
+  it('never tries WASM itself after WebGPU failed: it asks for a fallback, and says why', async () => {
+    const failure = new TypeError("Cannot read properties of undefined (reading 'destroy')");
     const create = vi.fn(async (backend: Backend) => {
       if (backend === 'webgpu') throw failure;
       return 'model on wasm';
     });
-    const result = await loadWithFallback(['webgpu', 'wasm'], create, { onFallback });
-    expect(result).toEqual({
-      backend: 'wasm',
-      value: 'model on wasm',
-      fallbackReason: 'WebGPU failed: shader compilation failed',
+    expect(await attemptLoad(['webgpu', 'wasm'], create)).toEqual({
+      kind: 'fallback',
+      failed: 'webgpu',
+      next: 'wasm',
+      reason: "WebGPU failed: Cannot read properties of undefined (reading 'destroy')",
+      error: failure,
     });
-    expect(create.mock.calls.map(([backend]) => backend)).toEqual(['webgpu', 'wasm']);
-    expect(onFallback).toHaveBeenCalledWith('webgpu', failure, 'wasm');
+    expect(create.mock.calls.map(([backend]) => backend)).toEqual(['webgpu']);
   });
 
   it('describes non-Error failures (onnxruntime throws numbers)', async () => {
-    const result = await loadWithFallback(['webgpu', 'wasm'], async (backend) => {
-      if (backend === 'webgpu') throw 12345;
-      return 1;
+    const result = await attemptLoad(['webgpu', 'wasm'], async () => {
+      throw 12345;
     });
-    expect(result.fallbackReason).toBe('WebGPU failed: 12345');
+    expect(result).toMatchObject({ kind: 'fallback', reason: 'WebGPU failed: 12345' });
+    expect(backendFailureReason('wasm', new Error('boom'))).toBe('WASM failed: boom');
   });
 
-  it('rejects with the last error when every backend fails', async () => {
+  it('rejects when the only backend fails (nothing left to fall back to)', async () => {
     const create = async (backend: Backend): Promise<never> => {
       throw new Error(`${backend} broke`);
     };
-    await expect(loadWithFallback(['webgpu', 'wasm'], create)).rejects.toThrow('wasm broke');
-    await expect(loadWithFallback(['wasm'], create)).rejects.toThrow('wasm broke');
-  });
-
-  it('does not start the fallback for a superseded load', async () => {
-    const create = vi.fn(async (backend: Backend): Promise<never> => {
-      throw new Error(`${backend} broke`);
-    });
-    await expect(loadWithFallback(['webgpu', 'wasm'], create, { shouldContinue: () => false })).rejects.toThrow(
-      'webgpu broke',
-    );
-    expect(create).toHaveBeenCalledTimes(1);
+    await expect(attemptLoad(['wasm'], create)).rejects.toThrow('wasm broke');
   });
 
   it('rejects an empty order', async () => {
-    await expect(loadWithFallback([], async () => 1)).rejects.toThrow('No backend');
+    await expect(attemptLoad([], async () => 1)).rejects.toThrow('No backend');
+  });
+});
+
+describe('loadBackendRequest', () => {
+  it('lets the worker pick the backend by default', () => {
+    expect(loadBackendRequest(false, null)).toEqual({ forceWasm: false });
+  });
+
+  it('forces WASM for ?backend=wasm', () => {
+    expect(loadBackendRequest(true, null)).toEqual({ forceWasm: true, fallbackReason: FORCED_WASM_REASON });
+  });
+
+  it('forces WASM after a WebGPU failure and passes the reason on', () => {
+    const reason = 'WebGPU failed: device lost';
+    expect(loadBackendRequest(false, reason)).toEqual({ forceWasm: true, fallbackReason: reason });
+    expect(loadBackendRequest(true, reason)).toEqual({ forceWasm: true, fallbackReason: reason });
+    expect(backendOrder(true, loadBackendRequest(false, reason).forceWasm)).toEqual(['wasm']);
   });
 });
 

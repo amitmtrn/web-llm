@@ -94,39 +94,55 @@ function reasonOf(error: unknown): string {
   return String(error);
 }
 
-export interface FallbackResult<T> {
-  readonly backend: Backend;
-  readonly value: T;
-  /** The error message of the last backend that failed before this one, if any. */
+/** Why a load skips WebGPU, as sent with the `load` message. */
+export interface LoadBackendRequest {
+  readonly forceWasm: boolean;
+  /** Shown in the badge tooltip when the model ends up on WASM. */
   readonly fallbackReason?: string;
 }
 
+export const FORCED_WASM_REASON = 'turned off with ?backend=wasm';
+
 /**
- * Runs `create` for each backend in order and returns the first that succeeds.
- * `create` must clean up after itself when it throws. `shouldContinue` lets a
- * superseded load stop instead of starting the next (expensive) attempt.
- * Rejects with the last error when every backend fails.
+ * What the UI asks the worker for. WebGPU is skipped when the URL says so, or when it
+ * already failed on this page (`webGpuFailure`): the failure is not retried on every load.
  */
-export async function loadWithFallback<T>(
+export function loadBackendRequest(forcedByUrl: boolean, webGpuFailure: string | null): LoadBackendRequest {
+  if (webGpuFailure !== null) return { forceWasm: true, fallbackReason: webGpuFailure };
+  if (forcedByUrl) return { forceWasm: true, fallbackReason: FORCED_WASM_REASON };
+  return { forceWasm: false };
+}
+
+/** The reason reported when a backend fails: "WebGPU failed: device lost". */
+export function backendFailureReason(backend: Backend, error: unknown): string {
+  return `${backendName(backend)} failed: ${reasonOf(error)}`;
+}
+
+export type LoadAttempt<T> =
+  | { readonly kind: 'loaded'; readonly backend: Backend; readonly value: T }
+  /** The first backend failed and another one is left: restart on `next` in a fresh worker. */
+  | { readonly kind: 'fallback'; readonly failed: Backend; readonly next: Backend; readonly reason: string; readonly error: unknown };
+
+/**
+ * Tries the first backend of `order` only. A failed WebGPU attempt leaves onnxruntime-web
+ * broken for the rest of the worker's life (a WASM load in the same worker then fails
+ * with "network error"), so the fallback is never run here: the caller reports it and
+ * the UI restarts the worker. `create` must clean up after itself when it throws.
+ * Rejects when the failed backend was the last one.
+ */
+export async function attemptLoad<T>(
   order: readonly Backend[],
   create: (backend: Backend) => Promise<T>,
-  options: { onFallback?: (failed: Backend, error: unknown, next: Backend) => void; shouldContinue?: () => boolean } = {},
-): Promise<FallbackResult<T>> {
-  if (order.length === 0) throw new Error('No backend to try.');
-  let fallbackReason: string | undefined;
-  for (let i = 0; i < order.length; i++) {
-    const backend = order[i]!;
-    try {
-      const value = await create(backend);
-      return { backend, value, ...(fallbackReason !== undefined ? { fallbackReason } : {}) };
-    } catch (error) {
-      const next = order[i + 1];
-      if (next === undefined || options.shouldContinue?.() === false) throw error;
-      fallbackReason = `${backendName(backend)} failed: ${reasonOf(error)}`;
-      options.onFallback?.(backend, error, next);
-    }
+): Promise<LoadAttempt<T>> {
+  const backend = order[0];
+  if (backend === undefined) throw new Error('No backend to try.');
+  try {
+    return { kind: 'loaded', backend, value: await create(backend) };
+  } catch (error) {
+    const next = order[1];
+    if (next === undefined) throw error;
+    return { kind: 'fallback', failed: backend, next, reason: backendFailureReason(backend, error), error };
   }
-  throw new Error('unreachable');
 }
 
 function backendName(backend: Backend): string {

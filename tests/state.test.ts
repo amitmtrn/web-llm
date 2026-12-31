@@ -5,6 +5,7 @@ import {
   canStop,
   initialState,
   isBusy,
+  needsFreshWorker,
   reducer,
   statusLabel,
   type Action,
@@ -97,6 +98,78 @@ describe('loading', () => {
     expect(second.loadId).toBe(2);
     expect(reducer(second, { type: 'LOAD_READY', loadId: 1 }).status).toBe('loading');
     expect(reducer(second, { type: 'LOAD_READY', loadId: 2 }).status).toBe('ready');
+  });
+});
+
+describe('WebGPU fallback', () => {
+  const REASON = "WebGPU failed: Cannot read properties of undefined (reading 'destroy')";
+  const withProgress = (): AppState =>
+    reducer(loading(), { type: 'LOAD_PROGRESS', loadId: 1, event: { file: 'a', status: 'progress', loaded: 5, total: 10 } });
+
+  it('keeps loading the same load, without an error, and restarts the progress', () => {
+    const state = reducer(withProgress(), { type: 'LOAD_FALLBACK', loadId: 1, reason: REASON });
+    expect(state).toMatchObject({ status: 'loading', loadId: 1, error: null, webGpuFailure: REASON });
+    expect(state.progress.files).toEqual([]);
+    expect(statusLabel(state)).toBe('Loading model…');
+    // The new worker answers with the same load id.
+    expect(reducer(state, { type: 'LOAD_READY', loadId: 1 })).toMatchObject({ status: 'ready', webGpuFailure: REASON });
+  });
+
+  it('the restarted load can still fail', () => {
+    const state = run(
+      [
+        { type: 'LOAD_FALLBACK', loadId: 1, reason: REASON },
+        { type: 'LOAD_ERROR', loadId: 1, message: 'out of memory' },
+      ],
+      loading(),
+    );
+    expect(state).toMatchObject({ status: 'error', error: 'out of memory', webGpuFailure: REASON });
+  });
+
+  it('ignores a fallback from a stale load, or when not loading', () => {
+    const second = reducer(loading(), { type: 'LOAD_START', modelId: MODEL });
+    expect(reducer(second, { type: 'LOAD_FALLBACK', loadId: 1, reason: REASON })).toBe(second);
+    const r = ready();
+    expect(reducer(r, { type: 'LOAD_FALLBACK', loadId: 1, reason: REASON })).toBe(r);
+  });
+
+  it('remembers the failure across later loads', () => {
+    const state = run(
+      [
+        { type: 'LOAD_FALLBACK', loadId: 1, reason: REASON },
+        { type: 'LOAD_READY', loadId: 1 },
+        { type: 'LOAD_START', modelId: MODEL },
+      ],
+      loading(),
+    );
+    expect(state).toMatchObject({ status: 'loading', loadId: 2, webGpuFailure: REASON });
+  });
+
+  it('a generation failure on WebGPU is reported and marks WebGPU as failed', () => {
+    const start = generating();
+    const failed = reducer(start, { type: 'GENERATE_ERROR', requestId: start.requestId, message: 'device lost', onWebGpu: true });
+    expect(failed).toMatchObject({
+      status: 'ready',
+      error: 'device lost',
+      webGpuFailure: 'WebGPU failed while generating: device lost',
+    });
+    expect(canSend(failed)).toBe(true);
+    const onWasm = reducer(start, { type: 'GENERATE_ERROR', requestId: start.requestId, message: 'boom' });
+    expect(onWasm.webGpuFailure).toBeNull();
+  });
+});
+
+describe('needsFreshWorker', () => {
+  it('reuses only the worker created with the page', () => {
+    expect(needsFreshWorker(initialState(MODEL))).toBe(false);
+  });
+
+  it('replaces the worker for a retry after an error, a reload, or a load in flight', () => {
+    const failed = reducer(loading(), { type: 'LOAD_ERROR', loadId: 1, message: 'network error' });
+    expect(needsFreshWorker(failed)).toBe(true);
+    expect(needsFreshWorker(loading())).toBe(true);
+    expect(needsFreshWorker(ready())).toBe(true);
+    expect(needsFreshWorker(generating())).toBe(true);
   });
 });
 

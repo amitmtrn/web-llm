@@ -11,9 +11,20 @@ import {
   describeBackend,
   describePendingBackend,
   forceWasmFromSearch,
+  loadBackendRequest,
   type BackendInfo,
 } from './runtime';
-import { canClear, canSend, canStop, initialState, reducer, statusLabel, type Action, type AppState } from './state';
+import {
+  canClear,
+  canSend,
+  canStop,
+  initialState,
+  needsFreshWorker,
+  reducer,
+  statusLabel,
+  type Action,
+  type AppState,
+} from './state';
 import { hebrewSystemVoice, TtsController, type TtsEngine } from './tts/controller';
 
 // ---------------------------------------------------------------------------
@@ -173,9 +184,24 @@ function createWorker(): Worker {
     if (w !== worker) return;
     const message = event.message || 'The model worker crashed.';
     dispatch({ type: 'LOAD_ERROR', loadId: state.loadId, message });
-    dispatch({ type: 'GENERATE_ERROR', requestId: state.requestId, message });
+    dispatch({ type: 'GENERATE_ERROR', requestId: state.requestId, message, onWebGpu: activeBackend?.device === 'webgpu' });
   });
   return w;
+}
+
+/** Drops the worker (with any download, model and ONNX Runtime state in it) and starts a new one. */
+function restartWorker(): void {
+  worker.terminate();
+  worker = createWorker();
+}
+
+function sendLoad(): void {
+  send({
+    type: 'load',
+    loadId: state.loadId,
+    modelId: state.modelId,
+    ...loadBackendRequest(forceWasmFromSearch(location.search), state.webGpuFailure),
+  });
 }
 
 function send(message: UiToWorker): void {
@@ -193,6 +219,15 @@ function handleWorkerMessage(message: WorkerToUi): void {
       if (message.loadId === state.loadId) setBackend(message.backend);
       dispatch({ type: 'LOAD_READY', loadId: message.loadId });
       break;
+    case 'fallback':
+      if (message.loadId !== state.loadId || state.status !== 'loading') break;
+      // WebGPU did not work. ONNX Runtime in that worker is unusable now, so the same
+      // load (same id, no error shown) starts over on WASM in a new worker.
+      console.warn(`[app] ${message.reason}; restarting the model worker on WASM`);
+      dispatch({ type: 'LOAD_FALLBACK', loadId: message.loadId, reason: message.reason });
+      restartWorker();
+      sendLoad();
+      break;
     case 'token':
       dispatch({ type: 'TOKEN', requestId: message.requestId, text: message.text });
       break;
@@ -208,7 +243,12 @@ function handleWorkerMessage(message: WorkerToUi): void {
       if (message.phase === 'load') {
         dispatch({ type: 'LOAD_ERROR', loadId: message.loadId, message: message.message });
       } else {
-        dispatch({ type: 'GENERATE_ERROR', requestId: message.requestId, message: message.message });
+        dispatch({
+          type: 'GENERATE_ERROR',
+          requestId: message.requestId,
+          message: message.message,
+          onWebGpu: activeBackend?.device === 'webgpu',
+        });
       }
       break;
   }
@@ -225,17 +265,12 @@ function setBackend(backend: BackendInfo | null): void {
 }
 
 function startLoad(): void {
-  const modelId = MODEL.id;
-  if (state.status === 'loading') {
-    // A download in flight cannot be cancelled, so drop the whole worker (and with
-    // it any half-loaded model) rather than waiting for it to finish.
-    worker.terminate();
-    worker = createWorker();
-  }
+  // A reload, a retry after an error, or a load replacing one in flight: never reuse
+  // the worker (see needsFreshWorker). Only the very first load uses the initial one.
+  if (needsFreshWorker(state)) restartWorker();
   setBackend(null);
-  dispatch({ type: 'LOAD_START', modelId });
-  // Otherwise the worker disposes the loaded model itself before loading it again.
-  send({ type: 'load', loadId: state.loadId, modelId, forceWasm: forceWasmFromSearch(location.search) });
+  dispatch({ type: 'LOAD_START', modelId: MODEL.id });
+  sendLoad();
 }
 
 function submit(): void {
@@ -336,7 +371,9 @@ function renderProgress(): void {
   const allDownloaded = overall.fileCount > 0 && overall.filesDone === overall.fileCount;
   dom.progressLabel.textContent =
     overall.fileCount === 0
-      ? 'Starting…'
+      ? state.webGpuFailure !== null
+        ? 'WebGPU did not work here. Starting on the CPU (WASM)…'
+        : 'Starting…'
       : allDownloaded
         ? 'Initializing model (compiling, this can take a moment)…'
         : `Downloading ${overall.filesDone}/${overall.fileCount} files`;
@@ -376,7 +413,12 @@ function renderBanners(): void {
   if (state.error !== null) {
     const loadFailed = state.status === 'error';
     dom.errorTitle.textContent = loadFailed ? 'Could not load the model' : 'Generation failed';
-    dom.errorMessage.textContent = friendlyError(state.error);
+    // After a WebGPU failure the next load runs on WASM in a new worker.
+    const hint =
+      !loadFailed && activeBackend?.device === 'webgpu' && state.webGpuFailure !== null
+        ? ' WebGPU failed on this device: press Reload to run the model on the CPU (WASM) instead.'
+        : '';
+    dom.errorMessage.textContent = friendlyError(state.error) + hint;
     dom.errorRetry.hidden = !loadFailed;
     dom.errorDismiss.hidden = loadFailed;
   }

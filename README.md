@@ -52,8 +52,13 @@ repeat. It is therefore disabled: when it is 0, `generationConfig()` leaves the 
      fp32 activations (Transformers.js only insists on it for `fp16` models), so an adapter without it is still used.
      After the session is created one token is generated, so a GPU that fails only when it actually runs is caught
      here and not in your first reply.
-  2. **WASM** (`device: 'wasm'`) otherwise, and automatically if loading or that first run on WebGPU fails: the
-     half-loaded pipeline is disposed and the model is loaded again on the CPU.
+  2. **WASM** (`device: 'wasm'`) otherwise, and automatically if loading or that first run on WebGPU fails. A
+     failed WebGPU attempt leaves ONNX Runtime unusable inside that worker, so the worker does not retry itself: it
+     tells the page (`fallback`), which ends it, starts a new worker and loads the model there on the CPU. The
+     progress bar starts over and no error is shown. Until the page is reloaded, later loads go straight to WASM.
+     The same happens after a generation that fails on WebGPU: the error is shown, and **Reload** then uses WASM.
+
+  Every load after the first one (**Reload**, **Retry** after an error) runs in a new worker.
 
   The badge at the top right shows the backend that is really in use once the model is loaded: `WebGPU · 4-bit/8-bit`,
   `WASM (CPU) ×8 threads · 4-bit/8-bit` or `WASM (CPU) ×1 thread · 4-bit/8-bit` (before that: `WebGPU / WASM · …`).
@@ -94,8 +99,8 @@ repeat. It is therefore disabled: when it is 0, `generationConfig()` leaves the 
 - **Web Worker** — the pipeline lives in `src/worker.ts`, so downloading, compiling and generating never block the
   page. The UI and the worker talk over a small typed protocol (`src/protocol.ts`):
   - UI → worker: `load`, `generate`, `stop`
-  - worker → UI: `progress`, `ready` (with the backend in use: device, threads, why WebGPU was skipped), `token`,
-    `done`, `error`
+  - worker → UI: `progress`, `ready` (with the backend in use: device, threads, why WebGPU was skipped), `fallback`
+    (WebGPU failed: restart me on WASM), `token`, `done`, `error`
 - **Chat** — the conversation is kept as `{ role, content }[]`. Each turn sends the (trimmed) history, preceded by
   a system message only if you set one, straight to the pipeline, which applies the model's own Gemma chat template
   (`<start_of_turn>user … <end_of_turn>`). Tokens are streamed back with `TextStreamer`; **Stop** interrupts
@@ -112,7 +117,8 @@ repeat. It is therefore disabled: when it is 0, `generationConfig()` leaves the 
   ~7.3 MB gzipped; WebGPU + CPU, what the `onnxruntime-web/webgpu` entry of ONNX Runtime 1.31 loads) when a WebGPU
   adapter was found, or the CPU-only `ort-wasm-simd-threaded.wasm` (14.8 MB, ~3.9 MB gzipped) otherwise; each has a
   small `.mjs` loader. The worker points `env.backends.onnx.wasm.wasmPaths` at them. The build is chosen once per
-  worker, so a WASM fallback after a failed WebGPU attempt keeps using the first one. The only third-party requests
+  worker. If the WebGPU attempt fails, the worker is not reused (ONNX Runtime is left unusable in it): the page
+  starts a new worker, which loads the model on WASM with the CPU-only build. The only third-party requests
   go to the Hugging Face Hub: the chat model when you press **Load model**, and the text-to-speech models (below) on
   the first click of a 🔊 button.
 
@@ -191,12 +197,12 @@ npm run preview  # serve the production build at http://localhost:4173/web-llm/
 ```
 index.html            page shell
 src/main.ts           UI: DOM, events, rendering, worker wiring
-src/worker.ts         Web Worker: Transformers.js pipeline (WebGPU or WASM, with fallback), streaming, stop
+src/worker.ts         Web Worker: Transformers.js pipeline (WebGPU or WASM), streaming, stop
 src/protocol.ts       typed UI ⇄ worker messages
 src/chat.ts           building the messages sent to the model (optional system prompt, history trimming)
 src/state.ts          app state reducer (idle / loading / ready / generating / error)
 src/progress.ts       download progress aggregation across files
-src/runtime.ts        backend selection: WebGPU detection, fallback order, WASM thread count, badge text
+src/runtime.ts        backend selection: WebGPU detection, fallback to WASM, WASM thread count, badge text
 src/coi.ts            cross-origin isolation: service worker registration and the reload-once guard
 src/models.ts         the one model (Hub repo id, label, size, chunks) and its Hugging Face URLs
 src/generation.ts     generation defaults and the arguments passed to the pipeline
