@@ -1,5 +1,5 @@
 /**
- * Generation settings tuned for the Hebrew Gemma 3 270M fine-tune.
+ * Generation settings tuned for the Hebrew Gemma 3 1B fine-tune (ONNX, hybrid q4/int8).
  * Pure logic. No DOM or transformers imports.
  */
 import type { GenerationOptions } from './protocol';
@@ -12,10 +12,13 @@ export const GENERATION_DEFAULTS = Object.freeze({
   topP: 0.9,
   /** Only used when sampling (temperature > 0). */
   topK: 64,
-  /** 1.0 = off. Higher values make this model ramble and never stop. */
-  repetitionPenalty: 1.0,
-  /** Stops the loops a model this small falls into. 4 loops more, so 3. */
-  noRepeatNgramSize: 3,
+  /** Stops repetition loops cleanly on the 1B model, without making it ramble. */
+  repetitionPenalty: 1.1,
+  /**
+   * 0 = off. N-gram blocking works on sub-word tokens and distorted Hebrew spelling on
+   * the 1B model; the repetition penalty already handles loops.
+   */
+  noRepeatNgramSize: 0,
 });
 
 export const TEMPERATURE_RANGE = Object.freeze({ min: 0, max: 2 });
@@ -25,7 +28,8 @@ export interface GenerationConfig {
   max_new_tokens: number;
   do_sample: boolean;
   repetition_penalty: number;
-  no_repeat_ngram_size: number;
+  /** Left out when n-gram blocking is off (0). */
+  no_repeat_ngram_size?: number;
   temperature?: number;
   top_p?: number;
   top_k?: number;
@@ -37,13 +41,16 @@ export interface GenerationConfig {
  * `do_sample` is always explicit: the model's own generation_config.json says
  * `do_sample: true`, so leaving it out would sample at temperature 1.
  */
-export function generationConfig(options: GenerationOptions): GenerationConfig {
+export function generationConfig(
+  options: GenerationOptions,
+  noRepeatNgramSize: number = GENERATION_DEFAULTS.noRepeatNgramSize,
+): GenerationConfig {
   const sample = Number.isFinite(options.temperature) && options.temperature > 0;
   return {
     max_new_tokens: options.maxNewTokens,
     do_sample: sample,
     repetition_penalty: GENERATION_DEFAULTS.repetitionPenalty,
-    no_repeat_ngram_size: GENERATION_DEFAULTS.noRepeatNgramSize,
+    ...(noRepeatNgramSize > 0 ? { no_repeat_ngram_size: noRepeatNgramSize } : {}),
     ...(sample
       ? { temperature: options.temperature, top_p: GENERATION_DEFAULTS.topP, top_k: GENERATION_DEFAULTS.topK }
       : {}),

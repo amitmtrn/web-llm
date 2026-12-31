@@ -5,22 +5,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#0d1014" />
-    <meta name="description" content="Chat in Hebrew with a fine-tuned Gemma 3 270M running entirely in your browser with Transformers.js, on the CPU via WebAssembly. Works in Chrome, Firefox and Safari." />
+    <meta name="description" content="Chat in Hebrew with a fine-tuned Gemma 3 1B running entirely in your browser with Transformers.js, on the CPU via WebAssembly. Works in Chrome, Firefox and Safari." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>Hebrew Gemma 3 270M · צ'אט בעברית בדפדפן</title>
+    <title>Hebrew Gemma 3 1B · צ'אט בעברית בדפדפן</title>
   </head>
   <body>
     <div id="app">
       <header class="topbar">
         <div class="brand">
-          <h1>Hebrew Gemma 3 270M</h1>
+          <h1>Hebrew Gemma 3 1B</h1>
           <p class="tagline">
             <span lang="he" dir="rtl">צ'אט בעברית שרץ כולו בדפדפן</span> · a small Hebrew LLM running entirely in your browser
           </p>
         </div>
         <div class="badges">
           <span id="status" class="badge status" data-status="idle" role="status" aria-live="polite">Not loaded</span>
-          <span id="runtime" class="badge" title="Runs on your CPU with single-threaded WebAssembly, using 8-bit quantized weights">WASM (CPU) · 8-bit</span>
+          <span id="runtime" class="badge" title="Runs on your CPU with single-threaded WebAssembly, using hybrid 4-bit/8-bit quantized weights">WASM (CPU) · 4-bit/8-bit</span>
         </div>
       </header>
 
@@ -83,9 +83,9 @@
         </div>
 
         <p class="cache-note">
-          The model files (~364 MB) are downloaded once from this site and cached by your browser (Cache API), so later
+          The model files (~863 MB) are downloaded once from the Hugging Face Hub and cached by your browser (Cache API), so later
           visits load from disk. Inference runs on your CPU (WebAssembly), so replies take a moment. Nothing you type leaves this device.
-          This is a tiny model: its Hebrew is fluent, its facts are often wrong.
+          This is a small model: its Hebrew is fluent, its facts can be wrong.
         </p>
       </section>
 

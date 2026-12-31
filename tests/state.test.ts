@@ -11,7 +11,7 @@ import {
   type AppState,
 } from '../src/state';
 
-const MODEL = 'hebrew-gemma-270m';
+const MODEL = 'amit7000/hebrew-gemma-3-1b-onnx';
 const run = (actions: Action[], from: AppState = initialState(MODEL)): AppState => actions.reduce(reducer, from);
 
 const loading = (): AppState => run([{ type: 'LOAD_START', modelId: MODEL }]);

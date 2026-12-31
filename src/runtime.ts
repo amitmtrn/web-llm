@@ -11,7 +11,8 @@ export interface RuntimeConfig {
   readonly device: 'wasm';
   /**
    * Which ONNX file to load: `q4` resolves to `onnx/model_q4.onnx`. It is only a file
-   * name here. The Hebrew model's weights in that file are 8-bit quantized, not 4-bit.
+   * name here. The Hebrew model's weights in that file are a hybrid of 4-bit and 8-bit
+   * (int8) quantization.
    */
   readonly dtype: 'q4';
 }
@@ -29,7 +30,7 @@ export function onnxFileName(dtype: RuntimeConfig['dtype'] = RUNTIME.dtype): str
   return `onnx/model_${dtype}.onnx`;
 }
 
-/** Short badge text, e.g. "WASM (CPU) · 8-bit". Shows the real quantization, not the dtype name. */
+/** Short badge text, e.g. "WASM (CPU) · 4-bit/8-bit". Shows the real quantization, not the dtype name. */
 export function describeRuntime(quantization: string, config: RuntimeConfig = RUNTIME): string {
   return `${config.device.toUpperCase()} (CPU) · ${quantization}`;
 }

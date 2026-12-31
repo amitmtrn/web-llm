@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { GENERATION_DEFAULTS, generationConfig, MAX_NEW_TOKENS_RANGE, TEMPERATURE_RANGE } from '../src/generation';
 
 describe('generation defaults', () => {
-  it('are greedy, 200 new tokens, no repetition penalty, no repeated 3-grams', () => {
+  it('are greedy, 200 new tokens, repetition penalty 1.1, n-gram blocking off', () => {
     expect(GENERATION_DEFAULTS).toMatchObject({
       temperature: 0,
       maxNewTokens: 200,
-      repetitionPenalty: 1.0,
-      noRepeatNgramSize: 3,
+      repetitionPenalty: 1.1,
+      noRepeatNgramSize: 0,
     });
   });
 
@@ -30,9 +30,17 @@ describe('generationConfig', () => {
     expect(generationConfig(defaults)).toEqual({
       max_new_tokens: 200,
       do_sample: false,
-      repetition_penalty: 1.0,
-      no_repeat_ngram_size: 3,
+      repetition_penalty: 1.1,
     });
+  });
+
+  it('leaves no_repeat_ngram_size out when n-gram blocking is off (0)', () => {
+    expect(generationConfig(defaults)).not.toHaveProperty('no_repeat_ngram_size');
+    expect(generationConfig(defaults, 0)).not.toHaveProperty('no_repeat_ngram_size');
+  });
+
+  it('passes no_repeat_ngram_size only when it is above 0', () => {
+    expect(generationConfig(defaults, 3).no_repeat_ngram_size).toBe(3);
   });
 
   it('sends no sampling parameters when greedy', () => {
@@ -49,8 +57,7 @@ describe('generationConfig', () => {
       temperature: 0.3,
       top_p: 0.9,
       top_k: 64,
-      repetition_penalty: 1.0,
-      no_repeat_ngram_size: 3,
+      repetition_penalty: 1.1,
     });
   });
 

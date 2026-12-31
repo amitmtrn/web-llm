@@ -19,7 +19,7 @@ describe('runtime config', () => {
   });
 
   it('shows the real quantization in the UI badge, not the dtype name', () => {
-    expect(describeRuntime('8-bit')).toBe('WASM (CPU) · 8-bit');
-    expect(describeRuntime('8-bit')).not.toContain('q4');
+    expect(describeRuntime('4-bit/8-bit')).toBe('WASM (CPU) · 4-bit/8-bit');
+    expect(describeRuntime('4-bit/8-bit')).not.toContain('q4');
   });
 });

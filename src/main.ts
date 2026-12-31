@@ -2,7 +2,7 @@ import './style.css';
 
 import { buildChatMessages, DEFAULT_SYSTEM_PROMPT } from './chat';
 import { GENERATION_DEFAULTS, MAX_NEW_TOKENS_RANGE, TEMPERATURE_RANGE } from './generation';
-import { MODEL, modelDescription } from './models';
+import { MODEL, modelDescription, modelRepoUrl } from './models';
 import { filePercent, formatBytes, overallProgress } from './progress';
 import type { GenerationOptions, UiToWorker, WorkerToUi } from './protocol';
 import { describeRuntime } from './runtime';
@@ -76,8 +76,8 @@ function clampNumber(raw: string, min: number, max: number, fallback: number): n
   return raw.trim() !== '' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
 }
 
-// These keys are specific to the Hebrew model, so values saved for the earlier English
-// models (a system prompt, temperature 0.7, 512 tokens) are not carried over to it.
+// These keys are specific to this model, so values saved for earlier models (a system
+// prompt, another temperature or token limit) are not carried over to it.
 const KEY_SYSTEM_PROMPT = `${MODEL.id}:systemPrompt`;
 const KEY_TEMPERATURE = `${MODEL.id}:temperature`;
 const KEY_MAX_TOKENS = `${MODEL.id}:maxTokens`;
@@ -530,5 +530,5 @@ function render(): void {
 
 dom.runtime.textContent = describeRuntime(MODEL.quantization);
 dom.model.textContent = modelDescription();
-dom.model.title = `Served from this site: ${MODEL.id}`;
+dom.model.title = `Downloaded from the Hugging Face Hub: ${modelRepoUrl()}`;
 render();

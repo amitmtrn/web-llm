@@ -2,7 +2,7 @@
   "name": "web-llm",
   "private": true,
   "version": "0.1.0",
-  "description": "Chat in Hebrew with a fine-tuned Gemma 3 270M running entirely in your browser (Transformers.js on CPU via WebAssembly).",
+  "description": "Chat in Hebrew with a fine-tuned Gemma 3 1B running entirely in your browser (Transformers.js on CPU via WebAssembly).",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -20,8 +20,7 @@ import ortWasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
 
 import { extractGeneratedText } from './chat';
 import { generationConfig } from './generation';
-import { localModelPath, MODEL } from './models';
-import { reuseProbeResponses, type FetchLike } from './probeFetch';
+import { MODEL } from './models';
 import type { UiToWorker, WorkerToUi } from './protocol';
 import { RUNTIME, WASM_NUM_THREADS } from './runtime';
 
@@ -33,18 +32,14 @@ interface WorkerScope {
 const ctx = self as unknown as WorkerScope;
 const post = (message: WorkerToUi): void => ctx.postMessage(message);
 
-// The model is served from this site itself (GitHub Pages, same origin):
-// <base>models/hebrew-gemma-270m/…, e.g. /web-llm/models/hebrew-gemma-270m/onnx/model_q4.onnx.
-// Nothing is fetched from the Hugging Face Hub. Transformers.js still stores the fetched
-// files in the browser Cache API, so later visits load from disk.
-env.allowLocalModels = true;
-env.allowRemoteModels = false;
-env.localModelPath = localModelPath(import.meta.env.BASE_URL, ctx.location.href);
-// Transformers.js asks for every local file twice (once for its size, once for its content);
-// let the second request reuse the first response instead of downloading the chunk again.
-const modelsUrl = new URL(env.localModelPath, ctx.location.href).href;
-const isModelFile = (url: string): boolean => new URL(url, ctx.location.href).href.startsWith(modelsUrl);
-env.fetch = reuseProbeResponses(env.fetch as FetchLike, isModelFile);
+// The model is downloaded from the Hugging Face Hub:
+// https://huggingface.co/amit7000/hebrew-gemma-3-1b-onnx/resolve/main/…
+// Local lookups are off, so nothing is ever requested from this site's own /models/ path.
+// Transformers.js reads each file's size with a 1-byte Range request (for the progress
+// totals), downloads it once, and stores it in the browser Cache API, so later visits
+// load from disk.
+env.allowRemoteModels = true;
+env.allowLocalModels = false;
 
 const onnxWasm = env.backends.onnx?.wasm;
 if (onnxWasm) {
