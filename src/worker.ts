@@ -52,7 +52,7 @@ const ctx = self as unknown as WorkerScope;
 const post = (message: WorkerToUi): void => ctx.postMessage(message);
 
 // The model is downloaded from the Hugging Face Hub:
-// https://huggingface.co/amit7000/hebrew-gemma-3-1b-onnx/resolve/main/…
+// https://huggingface.co/amit7000/hebrew-gemma-3-1b-agent-onnx/resolve/main/…
 // Local lookups are off, so nothing is ever requested from this site's own /models/ path.
 // Transformers.js reads each file's size with a 1-byte Range request (for the progress
 // totals), downloads it once, and stores it in the browser Cache API, so later visits

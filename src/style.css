@@ -114,6 +114,25 @@ body {
   }
 }
 
+/* Agent mode switch: a badge-shaped checkbox. */
+.agent-toggle {
+  cursor: pointer;
+  user-select: none;
+}
+
+.agent-toggle input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.agent-toggle:has(input:checked) {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  color: var(--accent);
+}
+
 .controls {
   display: flex;
   flex-direction: column;
@@ -406,6 +425,72 @@ summary:focus-visible {
   content: '▍';
   color: var(--accent);
   animation: pulse 1s steps(2) infinite;
+}
+
+/* Agent mode: the thoughts and tool calls behind a reply, collapsed above its text. */
+.agent-trace {
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--border);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.agent-trace summary {
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.agent-trace.working summary {
+  color: var(--warn);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.trace-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.trace-step {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--border);
+}
+
+.trace-thought {
+  font-style: italic;
+  white-space: pre-wrap;
+}
+
+.trace-call,
+.trace-result {
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.trace-call {
+  color: var(--accent);
+}
+
+.trace-result {
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.trace-result.error {
+  color: var(--danger);
 }
 
 .msg-tools {

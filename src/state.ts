@@ -1,5 +1,5 @@
 /** Pure app-state reducer. No DOM or transformers imports. */
-import type { ChatMessage } from './chat';
+import { EMPTY_TRACE, settleTrace, traceHasContent, type AgentTrace, type TracedMessage } from './agent/trace';
 import { applyProgress, EMPTY_PROGRESS, type FileProgressEvent, type ProgressState } from './progress';
 
 export type Status = 'idle' | 'loading' | 'ready' | 'generating' | 'error';
@@ -14,7 +14,8 @@ export interface AppState {
   status: Status;
   /** The model being loaded / loaded. */
   modelId: string;
-  messages: ChatMessage[];
+  /** Assistant replies made in Agent Mode also carry their trace (thoughts, tool calls). */
+  messages: TracedMessage[];
   progress: ProgressState;
   /** Load failure (status 'error') or a generation failure (status stays 'ready'). */
   error: string | null;
@@ -37,9 +38,16 @@ export type Action =
   /** WebGPU failed for this load; the same load restarts on WASM in a fresh worker. */
   | { type: 'LOAD_FALLBACK'; loadId: number; reason: string }
   | { type: 'LOAD_ERROR'; loadId: number; message: string }
-  | { type: 'SEND'; content: string }
+  /** `agent`: the reply is produced by the agent loop and gets a trace. */
+  | { type: 'SEND'; content: string; agent?: boolean }
   | { type: 'TOKEN'; requestId: number; text: string }
   | { type: 'GENERATE_DONE'; requestId: number; text: string; stats: GenerationStats }
+  /** Agent Mode: progress of the thoughts and tool calls of the reply being made. */
+  | { type: 'AGENT_UPDATE'; requestId: number; trace: AgentTrace }
+  /** Agent Mode: the answer text streamed so far is void (a tool call followed it). */
+  | { type: 'ANSWER_RESET'; requestId: number }
+  /** Agent Mode: the turn is over; `answer` replaces whatever was streamed. */
+  | { type: 'AGENT_DONE'; requestId: number; answer: string; trace: AgentTrace; stats: GenerationStats }
   /** `onWebGpu`: the model was running on WebGPU, so the next load uses WASM. */
   | { type: 'GENERATE_ERROR'; requestId: number; message: string; onWebGpu?: boolean }
   | { type: 'CLEAR' }
@@ -59,16 +67,22 @@ export function initialState(modelId: string): AppState {
   };
 }
 
-/** Removes a trailing assistant message that never received any text. */
-function dropEmptyAssistantTail(messages: ChatMessage[]): ChatMessage[] {
-  const last = messages[messages.length - 1];
-  return last && last.role === 'assistant' && last.content.trim() === '' ? messages.slice(0, -1) : messages;
-}
-
-function withLastAssistant(messages: ChatMessage[], update: (content: string) => string): ChatMessage[] {
+/**
+ * Ends a trailing assistant message that will get no more text: it is removed if it has
+ * neither text nor any trace worth showing, and a trace still marked as working is settled.
+ */
+function dropEmptyAssistantTail(messages: TracedMessage[]): TracedMessage[] {
   const last = messages[messages.length - 1];
   if (!last || last.role !== 'assistant') return messages;
-  return [...messages.slice(0, -1), { role: 'assistant', content: update(last.content) }];
+  if (last.content.trim() === '' && !(last.agent && traceHasContent(last.agent))) return messages.slice(0, -1);
+  if (!last.agent || last.agent.live === null) return messages;
+  return [...messages.slice(0, -1), { ...last, agent: settleTrace(last.agent) }];
+}
+
+function withLastAssistant(messages: TracedMessage[], update: (message: TracedMessage) => TracedMessage): TracedMessage[] {
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== 'assistant') return messages;
+  return [...messages.slice(0, -1), update(last)];
 }
 
 export function reducer(state: AppState, action: Action): AppState {
@@ -115,18 +129,36 @@ export function reducer(state: AppState, action: Action): AppState {
         error: null,
         lastStats: null,
         requestId: state.requestId + 1,
-        messages: [...state.messages, { role: 'user', content }, { role: 'assistant', content: '' }],
+        messages: [
+          ...state.messages,
+          { role: 'user', content },
+          { role: 'assistant', content: '', ...(action.agent === true ? { agent: EMPTY_TRACE } : {}) },
+        ],
       };
     }
 
     case 'TOKEN':
       if (state.status !== 'generating' || action.requestId !== state.requestId) return state;
-      return { ...state, messages: withLastAssistant(state.messages, (c) => c + action.text) };
+      return { ...state, messages: withLastAssistant(state.messages, (m) => ({ ...m, content: m.content + action.text })) };
+
+    case 'AGENT_UPDATE':
+      if (state.status !== 'generating' || action.requestId !== state.requestId) return state;
+      return { ...state, messages: withLastAssistant(state.messages, (m) => ({ ...m, agent: action.trace })) };
+
+    case 'ANSWER_RESET':
+      if (state.status !== 'generating' || action.requestId !== state.requestId) return state;
+      return { ...state, messages: withLastAssistant(state.messages, (m) => ({ ...m, content: '' })) };
+
+    case 'AGENT_DONE': {
+      if (state.status !== 'generating' || action.requestId !== state.requestId) return state;
+      const done = withLastAssistant(state.messages, (m) => ({ ...m, content: action.answer, agent: action.trace }));
+      return { ...state, status: 'ready', messages: dropEmptyAssistantTail(done), lastStats: action.stats };
+    }
 
     case 'GENERATE_DONE': {
       if (state.status !== 'generating' || action.requestId !== state.requestId) return state;
       // Streamed text is the source of truth; the final text only fills in if nothing streamed.
-      const filled = withLastAssistant(state.messages, (c) => (c === '' ? action.text : c));
+      const filled = withLastAssistant(state.messages, (m) => (m.content === '' ? { ...m, content: action.text } : m));
       return { ...state, status: 'ready', messages: dropEmptyAssistantTail(filled), lastStats: action.stats };
     }
 

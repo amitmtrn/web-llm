@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { GENERATION_DEFAULTS, generationConfig, MAX_NEW_TOKENS_RANGE, TEMPERATURE_RANGE } from '../src/generation';
+import {
+  AGENT_MIN_NEW_TOKENS,
+  agentGenerationOptions,
+  GENERATION_DEFAULTS,
+  generationConfig,
+  MAX_NEW_TOKENS_RANGE,
+  TEMPERATURE_RANGE,
+} from '../src/generation';
 
 describe('generation defaults', () => {
   it('are greedy, 200 new tokens, repetition penalty 1.1, n-gram blocking off', () => {
@@ -64,5 +71,36 @@ describe('generationConfig', () => {
   it('treats a negative or invalid temperature as greedy', () => {
     expect(generationConfig({ temperature: -1, maxNewTokens: 200 }).do_sample).toBe(false);
     expect(generationConfig({ temperature: Number.NaN, maxNewTokens: 200 }).do_sample).toBe(false);
+  });
+});
+
+describe('agent mode generation', () => {
+  const defaults = { temperature: GENERATION_DEFAULTS.temperature, maxNewTokens: GENERATION_DEFAULTS.maxNewTokens };
+
+  it('gives each step at least 300 new tokens, so a thought plus a tool call or answer fits', () => {
+    expect(AGENT_MIN_NEW_TOKENS).toBe(300);
+    expect(AGENT_MIN_NEW_TOKENS).toBeGreaterThan(GENERATION_DEFAULTS.maxNewTokens);
+    expect(AGENT_MIN_NEW_TOKENS).toBeLessThanOrEqual(MAX_NEW_TOKENS_RANGE.max);
+    expect(agentGenerationOptions(defaults)).toEqual({ temperature: 0, maxNewTokens: 300 });
+    expect(agentGenerationOptions({ temperature: 0, maxNewTokens: 16 }).maxNewTokens).toBe(300);
+  });
+
+  it('keeps a higher limit the user chose, and the temperature', () => {
+    expect(agentGenerationOptions({ temperature: 0.7, maxNewTokens: 1024 })).toEqual({ temperature: 0.7, maxNewTokens: 1024 });
+    expect(agentGenerationOptions({ temperature: 0, maxNewTokens: Number.NaN }).maxNewTokens).toBe(300);
+  });
+
+  it('stays greedy with repetition penalty 1.1', () => {
+    expect(generationConfig(agentGenerationOptions(defaults))).toEqual({
+      max_new_tokens: 300,
+      do_sample: false,
+      repetition_penalty: 1.1,
+    });
+  });
+
+  it('does not change its input or the plain-chat defaults', () => {
+    agentGenerationOptions(defaults);
+    expect(defaults.maxNewTokens).toBe(200);
+    expect(GENERATION_DEFAULTS.maxNewTokens).toBe(200);
   });
 });

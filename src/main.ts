@@ -1,7 +1,19 @@
 import './style.css';
 
-import { buildChatMessages, DEFAULT_SYSTEM_PROMPT } from './chat';
-import { GENERATION_DEFAULTS, MAX_NEW_TOKENS_RANGE, TEMPERATURE_RANGE } from './generation';
+import { runAgentTurn, type GenerateResult } from './agent/loop';
+import { executeTool } from './agent/tools';
+import {
+  buildAgentHistory,
+  formatToolResult,
+  isErrorResult,
+  traceFromResult,
+  traceFromUpdate,
+  traceHasContent,
+  traceSummary,
+  type AgentTrace,
+} from './agent/trace';
+import { buildChatMessages, DEFAULT_SYSTEM_PROMPT, type ChatMessage } from './chat';
+import { agentGenerationOptions, GENERATION_DEFAULTS, MAX_NEW_TOKENS_RANGE, TEMPERATURE_RANGE } from './generation';
 import { MODEL, modelDescription, modelRepoUrl } from './models';
 import { filePercent, formatBytes, overallProgress } from './progress';
 import type { GenerationOptions, UiToWorker, WorkerToUi } from './protocol';
@@ -42,6 +54,7 @@ const dom = {
   runtime: el<HTMLSpanElement>('runtime'),
   model: el<HTMLDivElement>('model'),
   load: el<HTMLButtonElement>('load'),
+  agentMode: el<HTMLInputElement>('agent-mode'),
   systemPrompt: el<HTMLTextAreaElement>('system-prompt'),
   temperature: el<HTMLInputElement>('temperature'),
   maxTokens: el<HTMLInputElement>('max-tokens'),
@@ -111,6 +124,10 @@ dom.maxTokens.value = String(readMaxTokens(loadSetting(KEY_MAX_TOKENS) ?? ''));
 dom.systemPrompt.addEventListener('change', () => saveSetting(KEY_SYSTEM_PROMPT, dom.systemPrompt.value));
 dom.temperature.addEventListener('change', () => saveSetting(KEY_TEMPERATURE, dom.temperature.value));
 dom.maxTokens.addEventListener('change', () => saveSetting(KEY_MAX_TOKENS, dom.maxTokens.value));
+
+// Agent Mode (thinking + tools) is on unless it was switched off before.
+dom.agentMode.checked = loadSetting('agentMode') !== 'off';
+dom.agentMode.addEventListener('change', () => saveSetting('agentMode', dom.agentMode.checked ? 'on' : 'off'));
 
 function generationOptions(): GenerationOptions {
   return {
@@ -184,7 +201,7 @@ function createWorker(): Worker {
     if (w !== worker) return;
     const message = event.message || 'The model worker crashed.';
     dispatch({ type: 'LOAD_ERROR', loadId: state.loadId, message });
-    dispatch({ type: 'GENERATE_ERROR', requestId: state.requestId, message, onWebGpu: activeBackend?.device === 'webgpu' });
+    failPendingGenerations(message);
   });
   return w;
 }
@@ -192,7 +209,41 @@ function createWorker(): Worker {
 /** Drops the worker (with any download, model and ONNX Runtime state in it) and starts a new one. */
 function restartWorker(): void {
   worker.terminate();
+  // Their turn is superseded by the load that follows, so nobody shows this message.
+  failPendingGenerations('The model worker was restarted.');
   worker = createWorker();
+}
+
+// One reply is one generation in plain chat and up to MAX_AGENT_STEPS generations in
+// Agent Mode, so worker requests have their own ids, apart from the turn's `state.requestId`.
+interface PendingGeneration {
+  onToken: (text: string) => void;
+  resolve: (result: GenerateResult) => void;
+  reject: (error: Error) => void;
+}
+const pendingGenerations = new Map<number, PendingGeneration>();
+let workerRequestSeq = 0;
+/** Cancels the tools and the loop of the agent turn in progress. */
+let agentAbort: AbortController | null = null;
+
+function generateOnce(messages: ChatMessage[], options: GenerationOptions, onToken: (text: string) => void): Promise<GenerateResult> {
+  return new Promise((resolve, reject) => {
+    const requestId = ++workerRequestSeq;
+    pendingGenerations.set(requestId, { onToken, resolve, reject });
+    send({ type: 'generate', requestId, messages, options });
+  });
+}
+
+function failPendingGenerations(message: string): void {
+  agentAbort?.abort();
+  const failed = [...pendingGenerations.values()];
+  pendingGenerations.clear();
+  for (const generation of failed) generation.reject(new Error(message));
+}
+
+function stopGenerating(): void {
+  agentAbort?.abort();
+  send({ type: 'stop' });
 }
 
 function sendLoad(): void {
@@ -229,26 +280,26 @@ function handleWorkerMessage(message: WorkerToUi): void {
       sendLoad();
       break;
     case 'token':
-      dispatch({ type: 'TOKEN', requestId: message.requestId, text: message.text });
+      pendingGenerations.get(message.requestId)?.onToken(message.text);
       break;
-    case 'done':
-      dispatch({
-        type: 'GENERATE_DONE',
-        requestId: message.requestId,
+    case 'done': {
+      const generation = pendingGenerations.get(message.requestId);
+      pendingGenerations.delete(message.requestId);
+      generation?.resolve({
         text: message.text,
-        stats: { numTokens: message.numTokens, durationMs: message.durationMs, stopped: message.stopped },
+        numTokens: message.numTokens,
+        stopped: message.stopped,
+        durationMs: message.durationMs,
       });
       break;
+    }
     case 'error':
       if (message.phase === 'load') {
         dispatch({ type: 'LOAD_ERROR', loadId: message.loadId, message: message.message });
       } else {
-        dispatch({
-          type: 'GENERATE_ERROR',
-          requestId: message.requestId,
-          message: message.message,
-          onWebGpu: activeBackend?.device === 'webgpu',
-        });
+        const generation = pendingGenerations.get(message.requestId);
+        pendingGenerations.delete(message.requestId);
+        generation?.reject(new Error(message.message));
       }
       break;
   }
@@ -275,18 +326,65 @@ function startLoad(): void {
 
 function submit(): void {
   if (!canSend(state)) return;
-  const content = dom.input.value;
-  dispatch({ type: 'SEND', content });
+  const agent = dom.agentMode.checked;
+  dispatch({ type: 'SEND', content: dom.input.value, agent });
   if (state.status !== 'generating') return; // blank input
   dom.input.value = '';
   autosizeInput();
   stickToBottom = true;
-  send({
-    type: 'generate',
-    requestId: state.requestId,
-    messages: buildChatMessages(dom.systemPrompt.value, state.messages),
-    options: generationOptions(),
-  });
+
+  const requestId = state.requestId;
+  const fail = (error: unknown): void =>
+    dispatch({
+      type: 'GENERATE_ERROR',
+      requestId,
+      message: error instanceof Error ? error.message : String(error),
+      onWebGpu: activeBackend?.device === 'webgpu',
+    });
+
+  if (!agent) {
+    // Plain chat: one generation, streamed straight into the reply.
+    generateOnce(buildChatMessages(dom.systemPrompt.value, state.messages), generationOptions(), (text) =>
+      dispatch({ type: 'TOKEN', requestId, text }),
+    ).then((result) => {
+      dispatch({
+        type: 'GENERATE_DONE',
+        requestId,
+        text: result.text,
+        stats: { numTokens: result.numTokens, durationMs: result.durationMs ?? 0, stopped: result.stopped === true },
+      });
+    }, fail);
+    return;
+  }
+
+  // Agent Mode: the last two messages are this turn's user message and the empty reply.
+  const userMessage = state.messages[state.messages.length - 2]!.content;
+  const options = agentGenerationOptions(generationOptions());
+  const abort = new AbortController();
+  agentAbort = abort;
+  runAgentTurn({
+    history: buildAgentHistory(state.messages.slice(0, -2)),
+    userMessage,
+    generate: (messages, onToken) => generateOnce(messages, options, onToken),
+    executeTool: (name, args, signal) => executeTool(name, args, signal),
+    onStepUpdate: (update) => dispatch({ type: 'AGENT_UPDATE', requestId, trace: traceFromUpdate(update) }),
+    onAnswerToken: (text) => dispatch({ type: 'TOKEN', requestId, text }),
+    onAnswerReset: () => dispatch({ type: 'ANSWER_RESET', requestId }),
+    signal: abort.signal,
+  })
+    .then((result) => {
+      dispatch({
+        type: 'AGENT_DONE',
+        requestId,
+        answer: result.answer,
+        trace: traceFromResult(result),
+        // Tokens per second is measured over the time spent generating, not running tools.
+        stats: { numTokens: result.totalTokens, durationMs: result.generationMs, stopped: result.stopped },
+      });
+    }, fail)
+    .finally(() => {
+      if (agentAbort === abort) agentAbort = null;
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -296,7 +394,7 @@ function submit(): void {
 dom.load.addEventListener('click', () => startLoad());
 dom.errorRetry.addEventListener('click', () => startLoad());
 dom.errorDismiss.addEventListener('click', () => dispatch({ type: 'DISMISS_ERROR' }));
-dom.stop.addEventListener('click', () => send({ type: 'stop' }));
+dom.stop.addEventListener('click', () => stopGenerating());
 dom.clear.addEventListener('click', () => {
   tts.stop();
   dispatch({ type: 'CLEAR' });
@@ -332,6 +430,8 @@ dom.messages.addEventListener('click', (event) => {
   const index = Number(button.dataset.index);
   const message = state.messages[index];
   // Runs inside the click, so the AudioContext may start (Safari / iOS autoplay rules).
+  // `content` is only the final answer: an agent reply's thoughts and tool calls live in
+  // `message.agent` and are never read aloud.
   if (message && message.role === 'assistant') tts.toggle(index, message.content, ttsEngine());
 });
 
@@ -491,6 +591,90 @@ function renderSpeakTools(bubble: HTMLDivElement, index: number, speakable: bool
   status.classList.toggle('error', !active && error !== null);
 }
 
+/** A labelled block of the trace. `text` is always set as plain text, never as HTML. */
+function traceBlock(className: string, text: string, tag: 'div' | 'pre' | 'code' = 'div'): HTMLElement {
+  const node = document.createElement(tag);
+  node.className = className;
+  node.dir = 'auto';
+  node.textContent = text;
+  return node;
+}
+
+function traceBody(trace: AgentTrace): HTMLElement[] {
+  const rows: HTMLElement[] = [];
+  const row = (...children: HTMLElement[]): void => {
+    const item = document.createElement('div');
+    item.className = 'trace-step';
+    item.append(...children);
+    rows.push(item);
+  };
+  for (const step of trace.steps) {
+    const parts: HTMLElement[] = [];
+    if (step.thought !== '') parts.push(traceBlock('trace-thought', step.thought));
+    if (step.toolCall) {
+      parts.push(traceBlock('trace-call', `${step.toolCall.name} ${JSON.stringify(step.toolCall.arguments)}`, 'code'));
+    }
+    parts.push(
+      traceBlock(`trace-result${isErrorResult(step.toolResult) ? ' error' : ''}`, formatToolResult(step.toolResult), 'pre'),
+    );
+    row(...parts);
+  }
+  const { live } = trace;
+  if (live) {
+    const parts: HTMLElement[] = [];
+    if (live.thought !== '') parts.push(traceBlock('trace-thought', live.thought));
+    if (live.toolCall) {
+      parts.push(traceBlock('trace-call', `${live.toolCall.name} ${JSON.stringify(live.toolCall.arguments)}`, 'code'));
+    }
+    if (parts.length > 0) row(...parts);
+  } else if (trace.finalThought !== '') {
+    row(traceBlock('trace-thought', trace.finalThought));
+  }
+  return rows;
+}
+
+/** The trace each <details> currently shows, so it is only rebuilt when the trace changed. */
+const renderedTraces = new WeakMap<HTMLElement, AgentTrace>();
+
+/**
+ * The collapsible thoughts-and-tools block above an agent reply. It is open while the
+ * model thinks and runs tools, and closes when the answer starts, unless the user has
+ * opened or closed it by hand.
+ */
+function renderAgentTrace(bubble: HTMLDivElement, trace: AgentTrace | undefined, answerStarted: boolean): void {
+  let details = bubble.querySelector<HTMLDetailsElement>(':scope > .agent-trace');
+  if (!trace || !(traceHasContent(trace) || trace.live !== null)) {
+    details?.remove();
+    return;
+  }
+  if (!details) {
+    details = document.createElement('details');
+    details.className = 'agent-trace';
+    const summary = document.createElement('summary');
+    summary.lang = 'he';
+    summary.dir = 'rtl';
+    summary.addEventListener('click', () => {
+      details!.dataset.userToggled = 'true';
+    });
+    const body = document.createElement('div');
+    body.className = 'trace-body';
+    details.append(summary, body);
+    bubble.prepend(details);
+  }
+  const [summary, body] = details.children as unknown as [HTMLElement, HTMLDivElement];
+  const label = traceSummary(trace);
+  if (summary.textContent !== label) summary.textContent = label;
+  details.classList.toggle('working', trace.live !== null && trace.live.phase !== 'answering');
+  if (renderedTraces.get(details) !== trace) {
+    renderedTraces.set(details, trace);
+    body.replaceChildren(...traceBody(trace));
+  }
+  if (details.dataset.userToggled !== 'true') {
+    const open = trace.live !== null && !answerStarted;
+    if (details.open !== open) details.open = open;
+  }
+}
+
 function renderMessages(): void {
   const { messages } = state;
   const container = dom.messages;
@@ -518,6 +702,8 @@ function renderMessages(): void {
     const pending = state.status === 'generating' && i === messages.length - 1 && message.role === 'assistant';
     const className = `msg ${message.role}${pending ? ' pending' : ''}`;
     if (bubble.className !== className) bubble.className = className;
+    // A bubble is reused by position, so one that is no longer an agent reply loses its trace.
+    renderAgentTrace(bubble, message.role === 'assistant' ? message.agent : undefined, message.content !== '');
 
     let text = bubble.querySelector<HTMLDivElement>(':scope > .msg-text');
     if (!text) {
@@ -526,7 +712,8 @@ function renderMessages(): void {
       // Hebrew text reads right-to-left, English left-to-right.
       text.dir = 'auto';
       text.lang = 'he';
-      bubble.prepend(text);
+      // Below the trace (if any), above the speaker button.
+      bubble.insertBefore(text, bubble.querySelector(':scope > .msg-tools'));
     }
     // Model output is always rendered as plain text, never as HTML.
     if (text.textContent !== message.content) text.textContent = message.content;

@@ -176,7 +176,7 @@ describe('coi-serviceworker.js', () => {
   it('leaves cross-origin requests (Hugging Face and its CDN) to the browser', () => {
     const { dispatchFetch, fetchSpy } = loadWorker('?coep=credentialless', ok);
     for (const url of [
-      'https://huggingface.co/amit7000/hebrew-gemma-3-1b-onnx/resolve/main/onnx/model_q4.onnx_data',
+      'https://huggingface.co/amit7000/hebrew-gemma-3-1b-agent-onnx/resolve/main/onnx/model_q4.onnx_data',
       'https://cas-bridge.xethub.hf.co/some/redirect/target',
       'https://huggingface.co/thewh1teagle/piper-he-noa/resolve/main/he_IL-noa-medium.onnx',
     ]) {

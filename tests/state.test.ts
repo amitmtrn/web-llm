@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import type { AgentStep } from '../src/agent/loop';
+import { EMPTY_TRACE, type AgentTrace } from '../src/agent/trace';
 import {
   canClear,
   canSend,
@@ -12,7 +14,7 @@ import {
   type AppState,
 } from '../src/state';
 
-const MODEL = 'amit7000/hebrew-gemma-3-1b-onnx';
+const MODEL = 'amit7000/hebrew-gemma-3-1b-agent-onnx';
 const run = (actions: Action[], from: AppState = initialState(MODEL)): AppState => actions.reduce(reducer, from);
 
 const loading = (): AppState => run([{ type: 'LOAD_START', modelId: MODEL }]);
@@ -297,5 +299,174 @@ describe('clear', () => {
     const failed = reducer(loading(), { type: 'LOAD_ERROR', loadId: 1, message: 'nope' });
     expect(reducer(failed, { type: 'CLEAR' }).error).toBe('nope');
     expect(reducer(failed, { type: 'DISMISS_ERROR' })).toBe(failed);
+  });
+});
+
+describe('agent mode', () => {
+  const agentGenerating = (): AppState => reducer(ready(), { type: 'SEND', content: 'שאלה', agent: true });
+  const toolStep: AgentStep = {
+    thought: 'צריך לחשב',
+    toolCall: { name: 'calculator', arguments: { expression: '2+2' } },
+    toolResult: { expression: '2+2', result: 4 },
+    durationMs: 1,
+    raw: '<think>צריך לחשב</think>\n<tool_call>{"name":"calculator","arguments":{"expression":"2+2"}}</tool_call>',
+    toolResponse: '<tool_response name="calculator">\n{"expression":"2+2","result":4}\n</tool_response>',
+  };
+  const thinking: AgentTrace = { ...EMPTY_TRACE, live: { phase: 'thinking', thought: 'חושב על זה', toolCall: null } };
+  const finished: AgentTrace = { steps: [toolStep], live: null, finalThought: 'יש תוצאה', finalRaw: '<think>יש תוצאה</think>\n4' };
+
+  it('SEND with agent adds a reply that carries an empty trace; without it, none', () => {
+    expect(agentGenerating().messages).toEqual([
+      { role: 'user', content: 'שאלה' },
+      { role: 'assistant', content: '', agent: EMPTY_TRACE },
+    ]);
+    expect(last(generating().messages)).not.toHaveProperty('agent');
+    expect(last(reducer(ready(), { type: 'SEND', content: 'x', agent: false }).messages)).not.toHaveProperty('agent');
+  });
+
+  it('AGENT_UPDATE replaces the trace and leaves the answer text alone', () => {
+    const start = agentGenerating();
+    const state = run(
+      [
+        { type: 'TOKEN', requestId: start.requestId, text: 'חלק' },
+        { type: 'AGENT_UPDATE', requestId: start.requestId, trace: thinking },
+      ],
+      start,
+    );
+    expect(last(state.messages)).toEqual({ role: 'assistant', content: 'חלק', agent: thinking });
+    expect(state.status).toBe('generating');
+  });
+
+  it('answer tokens keep the trace', () => {
+    const start = agentGenerating();
+    const state = run(
+      [
+        { type: 'AGENT_UPDATE', requestId: start.requestId, trace: thinking },
+        { type: 'TOKEN', requestId: start.requestId, text: 'תשו' },
+        { type: 'TOKEN', requestId: start.requestId, text: 'בה' },
+      ],
+      start,
+    );
+    expect(last(state.messages)).toEqual({ role: 'assistant', content: 'תשובה', agent: thinking });
+  });
+
+  it('ANSWER_RESET clears the streamed answer but not the trace', () => {
+    const start = agentGenerating();
+    const state = run(
+      [
+        { type: 'AGENT_UPDATE', requestId: start.requestId, trace: thinking },
+        { type: 'TOKEN', requestId: start.requestId, text: 'רגע' },
+        { type: 'ANSWER_RESET', requestId: start.requestId },
+      ],
+      start,
+    );
+    expect(last(state.messages)).toEqual({ role: 'assistant', content: '', agent: thinking });
+  });
+
+  it('AGENT_DONE sets the final answer and trace, and returns to ready', () => {
+    const start = agentGenerating();
+    const state = run(
+      [
+        { type: 'TOKEN', requestId: start.requestId, text: '4 ' },
+        { type: 'AGENT_DONE', requestId: start.requestId, answer: '4', trace: finished, stats },
+      ],
+      start,
+    );
+    expect(state).toMatchObject({ status: 'ready', lastStats: stats });
+    // The loop's answer wins over what was streamed (it is trimmed, or a note).
+    expect(last(state.messages)).toEqual({ role: 'assistant', content: '4', agent: finished });
+    expect(canSend(state)).toBe(true);
+  });
+
+  it('ignores agent actions from a stale request or when not generating', () => {
+    const start = agentGenerating();
+    const stale = start.requestId - 1;
+    expect(reducer(start, { type: 'AGENT_UPDATE', requestId: stale, trace: thinking })).toBe(start);
+    expect(reducer(start, { type: 'ANSWER_RESET', requestId: stale })).toBe(start);
+    expect(reducer(start, { type: 'AGENT_DONE', requestId: stale, answer: 'x', trace: finished, stats })).toBe(start);
+    const r = ready();
+    expect(reducer(r, { type: 'AGENT_UPDATE', requestId: r.requestId, trace: thinking })).toBe(r);
+    expect(reducer(r, { type: 'AGENT_DONE', requestId: r.requestId, answer: 'x', trace: finished, stats })).toBe(r);
+  });
+
+  it('drops a reply that ended with neither text nor trace (stopped at once)', () => {
+    const start = agentGenerating();
+    const state = reducer(start, {
+      type: 'AGENT_DONE',
+      requestId: start.requestId,
+      answer: '',
+      trace: EMPTY_TRACE,
+      stats: { ...stats, numTokens: 0, stopped: true },
+    });
+    expect(state.messages).toEqual([{ role: 'user', content: 'שאלה' }]);
+  });
+
+  it('keeps a reply that was stopped after a tool ran, even without answer text', () => {
+    const start = agentGenerating();
+    const stoppedTrace: AgentTrace = { steps: [toolStep], live: null, finalThought: '', finalRaw: '' };
+    const state = reducer(start, {
+      type: 'AGENT_DONE',
+      requestId: start.requestId,
+      answer: '',
+      trace: stoppedTrace,
+      stats: { ...stats, stopped: true },
+    });
+    expect(last(state.messages)).toEqual({ role: 'assistant', content: '', agent: stoppedTrace });
+  });
+
+  it('an error mid-turn keeps the trace so far, no longer marked as working', () => {
+    const start = agentGenerating();
+    const state = run(
+      [
+        { type: 'AGENT_UPDATE', requestId: start.requestId, trace: { ...thinking, steps: [toolStep] } },
+        { type: 'GENERATE_ERROR', requestId: start.requestId, message: 'boom' },
+      ],
+      start,
+    );
+    expect(state).toMatchObject({ status: 'ready', error: 'boom' });
+    expect(last(state.messages)).toEqual({
+      role: 'assistant',
+      content: '',
+      agent: { steps: [toolStep], live: null, finalThought: 'חושב על זה', finalRaw: '' },
+    });
+  });
+
+  it('an error before anything happened removes the empty reply', () => {
+    const start = agentGenerating();
+    const state = reducer(start, { type: 'GENERATE_ERROR', requestId: start.requestId, message: 'boom' });
+    expect(state.messages).toEqual([{ role: 'user', content: 'שאלה' }]);
+  });
+
+  it('reloading mid-turn settles the trace and ignores what arrives later', () => {
+    const start = agentGenerating();
+    const working = reducer(start, { type: 'AGENT_UPDATE', requestId: start.requestId, trace: thinking });
+    const next = reducer(working, { type: 'LOAD_START', modelId: MODEL });
+    expect(last(next.messages)!.agent).toMatchObject({ live: null, finalThought: 'חושב על זה' });
+    expect(reducer(next, { type: 'AGENT_DONE', requestId: start.requestId, answer: 'late', trace: finished, stats })).toBe(next);
+    expect(reducer(next, { type: 'AGENT_UPDATE', requestId: start.requestId, trace: thinking })).toBe(next);
+  });
+
+  it('plain chat is untouched: a plain reply never gets a trace', () => {
+    const start = generating();
+    const state = run(
+      [
+        { type: 'TOKEN', requestId: start.requestId, text: 'hi' },
+        { type: 'GENERATE_DONE', requestId: start.requestId, text: 'hi', stats },
+      ],
+      start,
+    );
+    expect(state.messages).toEqual([
+      { role: 'user', content: 'hello' },
+      { role: 'assistant', content: 'hi' },
+    ]);
+  });
+
+  it('agent and plain replies can follow each other in one conversation', () => {
+    const start = agentGenerating();
+    const afterAgent = reducer(start, { type: 'AGENT_DONE', requestId: start.requestId, answer: '4', trace: finished, stats });
+    const plain = reducer(afterAgent, { type: 'SEND', content: 'ועכשיו בלי סוכן' });
+    expect(plain.messages).toHaveLength(4);
+    expect(plain.messages[1]).toHaveProperty('agent', finished);
+    expect(plain.messages[3]).toEqual({ role: 'assistant', content: '' });
   });
 });

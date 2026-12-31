@@ -21,6 +21,18 @@ export const GENERATION_DEFAULTS = Object.freeze({
   noRepeatNgramSize: 0,
 });
 
+/**
+ * Agent Mode writes a thought and then a tool call or the answer in one generation, so
+ * it never runs with fewer new tokens than this, whatever the Max new tokens setting is.
+ */
+export const AGENT_MIN_NEW_TOKENS = 300;
+
+/** The options for one generation of the agent loop: only the token limit may be raised. */
+export function agentGenerationOptions(options: GenerationOptions): GenerationOptions {
+  const requested = Number.isFinite(options.maxNewTokens) ? options.maxNewTokens : 0;
+  return { ...options, maxNewTokens: Math.max(requested, AGENT_MIN_NEW_TOKENS) };
+}
+
 export const TEMPERATURE_RANGE = Object.freeze({ min: 0, max: 2 });
 export const MAX_NEW_TOKENS_RANGE = Object.freeze({ min: 16, max: 2048 });
 

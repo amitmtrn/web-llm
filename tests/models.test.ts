@@ -16,8 +16,8 @@ import { onnxFileName } from '../src/runtime';
 
 describe('the model', () => {
   it('is the Hebrew Gemma 3 1B fine-tune on the Hugging Face Hub', () => {
-    expect(MODEL.id).toBe('amit7000/hebrew-gemma-3-1b-onnx');
-    expect(MODEL.label).toBe('Hebrew Gemma 3 1B');
+    expect(MODEL.id).toBe('amit7000/hebrew-gemma-3-1b-agent-onnx');
+    expect(MODEL.label).toBe('Hebrew Gemma 3 1B Agent');
   });
 
   it('is a Hugging Face Hub repository id (owner/name), not a local folder', () => {
@@ -30,9 +30,9 @@ describe('the model', () => {
 
   it('is labelled with its real quantization (hybrid 4-bit/8-bit) and size', () => {
     expect(MODEL.quantization).toBe('4-bit/8-bit');
-    expect(MODEL.sizeMB).toBe(863);
-    expect(modelLabel()).toBe('Hebrew Gemma 3 1B (4-bit/8-bit)');
-    expect(modelDescription()).toBe('Hebrew Gemma 3 1B (4-bit/8-bit, ~863 MB)');
+    expect(MODEL.sizeMB).toBe(854);
+    expect(modelLabel()).toBe('Hebrew Gemma 3 1B Agent (4-bit/8-bit)');
+    expect(modelDescription()).toBe('Hebrew Gemma 3 1B Agent (4-bit/8-bit, ~854 MB)');
   });
 });
 
@@ -43,15 +43,15 @@ describe('model URLs', () => {
   });
 
   it('links to the repository on the Hub', () => {
-    expect(modelRepoUrl()).toBe('https://huggingface.co/amit7000/hebrew-gemma-3-1b-onnx');
+    expect(modelRepoUrl()).toBe('https://huggingface.co/amit7000/hebrew-gemma-3-1b-agent-onnx');
   });
 
   it('resolves files under …/resolve/main/', () => {
     expect(modelFileUrl('config.json')).toBe(
-      'https://huggingface.co/amit7000/hebrew-gemma-3-1b-onnx/resolve/main/config.json',
+      'https://huggingface.co/amit7000/hebrew-gemma-3-1b-agent-onnx/resolve/main/config.json',
     );
     expect(modelFileUrl(onnxFileName())).toBe(
-      'https://huggingface.co/amit7000/hebrew-gemma-3-1b-onnx/resolve/main/onnx/model_q4.onnx',
+      'https://huggingface.co/amit7000/hebrew-gemma-3-1b-agent-onnx/resolve/main/onnx/model_q4.onnx',
     );
   });
 
