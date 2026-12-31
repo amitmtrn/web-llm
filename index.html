@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#0d1014" />
-    <meta name="description" content="Chat in Hebrew with a fine-tuned Gemma 3 1B running entirely in your browser with Transformers.js, on the CPU via WebAssembly. Works in Chrome, Firefox and Safari." />
+    <meta name="description" content="Chat in Hebrew with a fine-tuned Gemma 3 1B running entirely in your browser with Transformers.js, on the GPU via WebGPU or on the CPU via multi-threaded WebAssembly. Works in Chrome, Firefox and Safari." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Hebrew Gemma 3 1B · צ'אט בעברית בדפדפן</title>
   </head>
@@ -20,7 +20,7 @@
         </div>
         <div class="badges">
           <span id="status" class="badge status" data-status="idle" role="status" aria-live="polite">Not loaded</span>
-          <span id="runtime" class="badge" title="Runs on your CPU with single-threaded WebAssembly, using hybrid 4-bit/8-bit quantized weights">WASM (CPU) · 4-bit/8-bit</span>
+          <span id="runtime" class="badge" title="Picked when the model loads: WebGPU if this browser has a usable GPU adapter, otherwise WebAssembly on the CPU (multi-threaded when the page is cross-origin isolated).">WebGPU / WASM · 4-bit/8-bit</span>
         </div>
       </header>
 
@@ -84,7 +84,8 @@
 
         <p class="cache-note">
           The model files (~863 MB) are downloaded once from the Hugging Face Hub and cached by your browser (Cache API), so later
-          visits load from disk. Inference runs on your CPU (WebAssembly), so replies take a moment. Nothing you type leaves this device.
+          visits load from disk. Inference runs on your GPU when the browser supports WebGPU, otherwise on your CPU (WebAssembly, on several
+          threads); the badge above shows which. The very first visit reloads the page once to switch multi-threading on. Nothing you type leaves this device.
           This is a small model: its Hebrew is fluent, its facts can be wrong.
         </p>
       </section>

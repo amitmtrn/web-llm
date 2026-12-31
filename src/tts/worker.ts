@@ -6,11 +6,11 @@
  * are never blocked.
  */
 import * as ort from 'onnxruntime-web/wasm';
-// The same self-hosted CPU runtime the LLM worker uses (see src/worker.ts).
+// The self-hosted CPU-only runtime (the LLM worker's WASM fallback uses the same files).
 import ortMjsUrl from 'onnxruntime-web/ort-wasm-simd-threaded.mjs?url';
 import ortWasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
 
-import { WASM_NUM_THREADS } from '../runtime';
+import { TTS_NUM_THREADS } from '../runtime';
 import { verbalizeHebrewNumbers } from './hebrewNumbers';
 import { hasSpeech, phonemesToIds, sanitizeHebrewIpa, type PhonemeIdMap } from './piper';
 import voiceJson from './piper-voice.json';
@@ -29,8 +29,8 @@ const ctx = self as unknown as WorkerScope;
 const post = (message: TtsToUi, transfer: Transferable[] = []): void => ctx.postMessage(message, transfer);
 const absolute = (url: string): string => new URL(url, ctx.location.href).href;
 
-// CPU only: the page is not cross-origin isolated, so WASM runs on one thread.
-ort.env.wasm.numThreads = WASM_NUM_THREADS;
+// CPU only and always one thread, whether or not the page is cross-origin isolated.
+ort.env.wasm.numThreads = TTS_NUM_THREADS;
 ort.env.wasm.wasmPaths = { mjs: absolute(ortMjsUrl), wasm: absolute(ortWasmUrl) };
 const SESSION_OPTIONS: ort.InferenceSession.SessionOptions = { executionProviders: ['wasm'] };
 

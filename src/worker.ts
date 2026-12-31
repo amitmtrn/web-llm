@@ -12,9 +12,15 @@ import {
   type TextGenerationPipeline,
 } from '@huggingface/transformers';
 // Self-host the onnxruntime-web runtime instead of loading it from a CDN. Vite emits
-// these as hashed assets under `base` (/web-llm/assets/…). This is the plain CPU build:
-// the only one needed for the WASM execution provider, in every browser. (Despite the
-// "threaded" file name it runs single-threaded when numThreads is 1.)
+// these as hashed assets under `base` (/web-llm/assets/…). Two builds are shipped and
+// exactly one is downloaded, chosen before the first session is created:
+//  - `.asyncify`: what the `onnxruntime-web/webgpu` entry (imported by Transformers.js)
+//    loads. It contains the WebGPU execution provider and the CPU one (28.7 MB).
+//  - plain: CPU only (14.8 MB), for browsers without a WebGPU adapter. The same
+//    JavaScript entry drives it.
+// Both are multi-threaded when numThreads > 1 and single-threaded otherwise.
+import ortGpuMjsUrl from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs?url';
+import ortGpuWasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url';
 import ortMjsUrl from 'onnxruntime-web/ort-wasm-simd-threaded.mjs?url';
 import ortWasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
 
@@ -22,12 +28,25 @@ import { extractGeneratedText } from './chat';
 import { generationConfig } from './generation';
 import { MODEL } from './models';
 import type { UiToWorker, WorkerToUi } from './protocol';
-import { RUNTIME, WASM_NUM_THREADS } from './runtime';
+import {
+  backendOrder,
+  detectWebGpu,
+  DTYPE,
+  loadWithFallback,
+  wasmThreadCount,
+  type Backend,
+  type BackendInfo,
+  type GpuLike,
+  type WebGpuSupport,
+} from './runtime';
 
 interface WorkerScope {
   postMessage(message: WorkerToUi): void;
   addEventListener(type: 'message', listener: (event: MessageEvent<UiToWorker>) => void): void;
   location: { href: string };
+  /** Dedicated workers inherit cross-origin isolation from the page that created them. */
+  crossOriginIsolated?: boolean;
+  navigator?: { gpu?: GpuLike; hardwareConcurrency?: number };
 }
 const ctx = self as unknown as WorkerScope;
 const post = (message: WorkerToUi): void => ctx.postMessage(message);
@@ -42,14 +61,38 @@ env.allowRemoteModels = true;
 env.allowLocalModels = false;
 
 const onnxWasm = env.backends.onnx?.wasm;
+const absolute = (url: string): string => new URL(url, ctx.location.href).href;
+const CPU_RUNTIME = { mjs: absolute(ortMjsUrl), wasm: absolute(ortWasmUrl) };
+const GPU_RUNTIME = { mjs: absolute(ortGpuMjsUrl), wasm: absolute(ortGpuWasmUrl) };
+
+// WASM threads need SharedArrayBuffer, i.e. a cross-origin isolated page (see
+// public/coi-serviceworker.js). This worker's own flag is the one that counts.
+const WASM_THREADS = wasmThreadCount(ctx.crossOriginIsolated === true, ctx.navigator?.hardwareConcurrency);
 if (onnxWasm) {
-  // GitHub Pages cannot send COOP/COEP headers, so the page is never cross-origin
-  // isolated and SharedArrayBuffer (WASM threads) is unavailable. Say so explicitly
-  // instead of letting onnxruntime probe for it.
-  onnxWasm.numThreads = WASM_NUM_THREADS;
-  // Without this, Transformers.js would point at a CDN copy of the runtime.
-  const absolute = (url: string): string => new URL(url, ctx.location.href).href;
-  onnxWasm.wasmPaths = { mjs: absolute(ortMjsUrl), wasm: absolute(ortWasmUrl) };
+  onnxWasm.numThreads = WASM_THREADS;
+  // Without this, Transformers.js would point at a CDN copy of the runtime. Set at
+  // import time so that default can never be used; configureRuntime() picks the build.
+  onnxWasm.wasmPaths = { ...CPU_RUNTIME };
+}
+
+/**
+ * onnxruntime-web instantiates its WebAssembly module once per worker, on the first
+ * session, and Transformers.js pre-loads it once. So the build is chosen once: the
+ * WebGPU-capable one if WebGPU will be tried, the smaller CPU one otherwise. A WASM
+ * fallback after a failed WebGPU attempt keeps running on the WebGPU-capable build.
+ */
+let runtimeConfigured = false;
+function configureRuntime(first: Backend): void {
+  if (runtimeConfigured || !onnxWasm) return;
+  runtimeConfigured = true;
+  onnxWasm.wasmPaths = { ...(first === 'webgpu' ? GPU_RUNTIME : CPU_RUNTIME) };
+}
+
+/** Asked once: the adapter does not change while the worker lives. */
+let webGpuSupport: Promise<WebGpuSupport> | null = null;
+function webGpu(): Promise<WebGpuSupport> {
+  webGpuSupport ??= detectWebGpu(ctx.navigator?.gpu);
+  return webGpuSupport;
 }
 
 let generator: TextGenerationPipeline | null = null;
@@ -99,7 +142,8 @@ function yieldToEventLoop(): Promise<void> {
 /**
  * On the WASM backend a forward pass runs synchronously, so the generation loop only
  * ever awaits microtasks and the worker would not see a `stop` message until the whole
- * reply is finished. Yielding once per token keeps the worker responsive.
+ * reply is finished. Yielding once per token keeps the worker responsive (on WebGPU the
+ * extra yield is harmless).
  */
 function makeInterruptible(pipe: TextGenerationPipeline): void {
   const model = pipe.model as unknown as { forward: (...args: unknown[]) => Promise<unknown> };
@@ -110,10 +154,10 @@ function makeInterruptible(pipe: TextGenerationPipeline): void {
   };
 }
 
-function createGenerator(modelId: string, loadId: number): Promise<TextGenerationPipeline> {
+function createPipeline(modelId: string, loadId: number, device: Backend): Promise<TextGenerationPipeline> {
   return pipeline('text-generation', modelId, {
-    device: RUNTIME.device, // always 'wasm'
-    dtype: RUNTIME.dtype,
+    device,
+    dtype: DTYPE,
     progress_callback: (info: ProgressInfo) => {
       if (
         info.status === 'initiate' ||
@@ -133,8 +177,27 @@ function createGenerator(modelId: string, loadId: number): Promise<TextGeneratio
   }) as Promise<TextGenerationPipeline>;
 }
 
+/**
+ * Loads the model on one backend. On WebGPU a session can be created fine and still
+ * fail on its first run (a shader that does not compile, an unsupported driver), so
+ * one token is generated before the backend counts as working; that also compiles the
+ * shaders ahead of the first real reply. Disposes the pipeline if anything fails.
+ */
+async function createGenerator(modelId: string, loadId: number, device: Backend): Promise<TextGenerationPipeline> {
+  const pipe = await createPipeline(modelId, loadId, device);
+  if (device === 'webgpu') {
+    try {
+      await pipe('שלום', { max_new_tokens: 1, do_sample: false });
+    } catch (error) {
+      await pipe.dispose().catch(() => undefined);
+      throw error;
+    }
+  }
+  return pipe;
+}
+
 async function handleLoad(message: Extract<UiToWorker, { type: 'load' }>): Promise<void> {
-  const { loadId, modelId } = message;
+  const { loadId, modelId, forceWasm } = message;
   await disposeGenerator();
 
   if (modelId !== MODEL.id) {
@@ -144,14 +207,33 @@ async function handleLoad(message: Extract<UiToWorker, { type: 'load' }>): Promi
 
   if (loadId !== latestLoadId) return; // superseded by a newer load
   try {
-    const loaded = await createGenerator(modelId, loadId);
+    const support = await webGpu();
+    if (support.available && !support.shaderF16) {
+      // Fine for this model: its activations are fp32 (only fp16 models need shader-f16).
+      console.info('[worker] the WebGPU adapter has no shader-f16; using fp32 shaders');
+    }
+    const order = backendOrder(support.available, forceWasm === true);
+    configureRuntime(order[0]!);
+    const result = await loadWithFallback(order, (device) => createGenerator(modelId, loadId, device), {
+      onFallback: (failed, error, next) => console.warn(`[worker] ${failed} failed, falling back to ${next}`, error),
+      shouldContinue: () => loadId === latestLoadId,
+    });
+    const loaded = result.value;
     if (loadId !== latestLoadId) {
       await loaded.dispose().catch(() => undefined);
       return;
     }
     makeInterruptible(loaded);
     generator = loaded;
-    post({ type: 'ready', loadId, modelId });
+    const skipped = forceWasm === true ? 'turned off with ?backend=wasm' : support.reason;
+    const fallbackReason = result.backend === 'wasm' ? (result.fallbackReason ?? skipped) : undefined;
+    const backend: BackendInfo = {
+      device: result.backend,
+      // onnxruntime-web lowers numThreads itself if threads turn out to be unusable.
+      threads: onnxWasm?.numThreads ?? WASM_THREADS,
+      ...(fallbackReason !== undefined ? { fallbackReason } : {}),
+    };
+    post({ type: 'ready', loadId, modelId, backend });
   } catch (error) {
     console.warn(`[worker] loading ${modelId} failed`, error);
     post({ type: 'error', phase: 'load', loadId, message: errorMessage(error) });

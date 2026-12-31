@@ -1,6 +1,7 @@
 /** Typed message protocol between the UI thread and the model worker. */
 import type { ChatMessage } from './chat';
 import type { FileProgressEvent } from './progress';
+import type { BackendInfo } from './runtime';
 
 export interface GenerationOptions {
   maxNewTokens: number;
@@ -9,13 +10,15 @@ export interface GenerationOptions {
 }
 
 export type UiToWorker =
-  | { type: 'load'; loadId: number; modelId: string }
+  /** `forceWasm` skips WebGPU; the worker detects everything else itself. */
+  | { type: 'load'; loadId: number; modelId: string; forceWasm?: boolean }
   | { type: 'generate'; requestId: number; messages: ChatMessage[]; options: GenerationOptions }
   | { type: 'stop' };
 
 export type WorkerToUi =
   | ({ type: 'progress'; loadId: number } & FileProgressEvent)
-  | { type: 'ready'; loadId: number; modelId: string }
+  /** `backend` is the backend the model really ended up on, after any fallback. */
+  | { type: 'ready'; loadId: number; modelId: string; backend: BackendInfo }
   | { type: 'token'; requestId: number; text: string }
   | { type: 'done'; requestId: number; text: string; stopped: boolean; numTokens: number; durationMs: number }
   | { type: 'error'; phase: 'load'; loadId: number; message: string }

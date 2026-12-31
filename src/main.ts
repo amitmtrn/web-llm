@@ -5,7 +5,14 @@ import { GENERATION_DEFAULTS, MAX_NEW_TOKENS_RANGE, TEMPERATURE_RANGE } from './
 import { MODEL, modelDescription, modelRepoUrl } from './models';
 import { filePercent, formatBytes, overallProgress } from './progress';
 import type { GenerationOptions, UiToWorker, WorkerToUi } from './protocol';
-import { describeRuntime } from './runtime';
+import { ensureCrossOriginIsolation } from './coi';
+import {
+  backendTooltip,
+  describeBackend,
+  describePendingBackend,
+  forceWasmFromSearch,
+  type BackendInfo,
+} from './runtime';
 import { canClear, canSend, canStop, initialState, reducer, statusLabel, type Action, type AppState } from './state';
 import { hebrewSystemVoice, TtsController, type TtsEngine } from './tts/controller';
 
@@ -183,6 +190,7 @@ function handleWorkerMessage(message: WorkerToUi): void {
       break;
     }
     case 'ready':
+      if (message.loadId === state.loadId) setBackend(message.backend);
       dispatch({ type: 'LOAD_READY', loadId: message.loadId });
       break;
     case 'token':
@@ -206,6 +214,16 @@ function handleWorkerMessage(message: WorkerToUi): void {
   }
 }
 
+/** The backend the loaded model runs on; null until a load finishes. */
+let activeBackend: BackendInfo | null = null;
+
+function setBackend(backend: BackendInfo | null): void {
+  activeBackend = backend;
+  dom.runtime.textContent = backend ? describeBackend(backend, MODEL.quantization) : describePendingBackend(MODEL.quantization);
+  dom.runtime.title = backendTooltip(backend);
+  dom.runtime.dataset.backend = backend?.device ?? 'pending';
+}
+
 function startLoad(): void {
   const modelId = MODEL.id;
   if (state.status === 'loading') {
@@ -214,9 +232,10 @@ function startLoad(): void {
     worker.terminate();
     worker = createWorker();
   }
+  setBackend(null);
   dispatch({ type: 'LOAD_START', modelId });
   // Otherwise the worker disposes the loaded model itself before loading it again.
-  send({ type: 'load', loadId: state.loadId, modelId });
+  send({ type: 'load', loadId: state.loadId, modelId, forceWasm: forceWasmFromSearch(location.search) });
 }
 
 function submit(): void {
@@ -366,7 +385,7 @@ function renderBanners(): void {
 function emptyStateText(): string {
   switch (state.status) {
     case 'idle':
-      return `Press “Load model” to get the Hebrew model. It downloads once (~${MODEL.sizeMB} MB), then runs on your CPU, fully on this device.`;
+      return `Press “Load model” to get the Hebrew model. It downloads once (~${MODEL.sizeMB} MB), then runs on your GPU (WebGPU) or CPU, fully on this device.`;
     case 'loading':
       return 'Getting the model ready…';
     case 'error':
@@ -526,9 +545,17 @@ function render(): void {
 // ---------------------------------------------------------------------------
 
 // Debug aid for automated checks: drive the app state without a loaded model.
-(window as unknown as { __webLlmDebug?: unknown }).__webLlmDebug = { dispatch, getState: () => state };
+(window as unknown as { __webLlmDebug?: unknown }).__webLlmDebug = {
+  dispatch,
+  getState: () => state,
+  getBackend: () => activeBackend,
+};
 
-dom.runtime.textContent = describeRuntime(MODEL.quantization);
+setBackend(null);
 dom.model.textContent = modelDescription();
 dom.model.title = `Downloaded from the Hugging Face Hub: ${modelRepoUrl()}`;
 render();
+
+// Multi-threaded WASM needs cross-origin isolation, which the service worker provides.
+// On the first visit this reloads the page once, right away (nothing is loaded yet).
+void ensureCrossOriginIsolation(import.meta.env.BASE_URL);
