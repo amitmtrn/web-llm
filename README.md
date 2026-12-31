@@ -12,12 +12,16 @@ The app has two models, one per mode:
 | Mode | Hub repo | Label | Size |
 | --- | --- | --- | --- |
 | Chat | [`amit7000/hebrew-gemma-3-1b-onnx`](https://huggingface.co/amit7000/hebrew-gemma-3-1b-onnx) | Hebrew Gemma 3 1B | ~863 MB |
-| Agent (JS) | [`amit7000/hebrew-gemma-3-1b-js-agent-onnx`](https://huggingface.co/amit7000/hebrew-gemma-3-1b-js-agent-onnx) | Hebrew Gemma 3 1B JS Agent | ~854 MB |
+| Agent (JS) | [`amit7000/hebrew-gemma-3-1b-js-agent-onnx`](https://huggingface.co/amit7000/hebrew-gemma-3-1b-js-agent-onnx) | Hebrew Gemma 3 1B JS Agent | ~863 MB |
 
 Both are Amit's fine-tunes of Gemma 3 1B for Hebrew chat, exported to ONNX for Transformers.js, with hybrid
 4-bit/8-bit quantization. The browser downloads the active mode's model from the Hugging Face Hub. No model file
 is committed to this repository. Each model is a small graph file, `onnx/model_q4.onnx`, plus ten external-data
 chunks; Transformers.js fetches and joins them. Switching modes downloads a different model.
+
+The chat model is loaded from `main`. The agent model (v2) is pinned to commit
+`ed46a787075e3777b461eac8294cd9f608d10e26` (`AGENT_MODEL_REVISION` in `src/models.ts`), so its file URLs, and with
+them the browser cache keys, differ from the earlier version's. To ship a new agent model, change that commit.
 
 **Gemma license.** Both models are Gemma derivatives; using them is subject to the
 [Gemma Terms of Use](https://ai.google.dev/gemma/terms).
@@ -274,7 +278,7 @@ sentence starts, and longer on phones.
   tokens/second of the last reply is shown under the composer. The WebGPU path could not be measured on the
   development machine; on WebGPU the first reply after loading also waits for shader compilation.
 - After the download, the model still has to be initialized from the browser cache on every load.
-- You need enough free memory: ~854–863 MB of files plus working memory, so expect a few GB for the tab.
+- You need enough free memory: ~863 MB of files plus working memory, so expect a few GB for the tab.
   Low-memory phones may fail to load it.
 - Settings (mode, system prompt, temperature, max new tokens, read-aloud voice) are remembered in `localStorage`.
 

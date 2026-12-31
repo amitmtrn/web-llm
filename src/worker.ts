@@ -26,7 +26,7 @@ import ortWasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
 
 import { extractGeneratedText } from './chat';
 import { generationConfig } from './generation';
-import { AGENT_MODEL, CHAT_MODEL } from './models';
+import { modelById, type ModelInfo } from './models';
 import type { UiToWorker, WorkerToUi } from './protocol';
 import {
   attemptLoad,
@@ -52,7 +52,8 @@ const ctx = self as unknown as WorkerScope;
 const post = (message: WorkerToUi): void => ctx.postMessage(message);
 
 // The model is downloaded from the Hugging Face Hub:
-// https://huggingface.co/amit7000/hebrew-gemma-3-1b-agent-onnx/resolve/main/…
+// https://huggingface.co/<model id>/resolve/<model revision>/…
+// (the revision is 'main' for the chat model and a pinned commit for the JS agent model).
 // Local lookups are off, so nothing is ever requested from this site's own /models/ path.
 // Transformers.js reads each file's size with a 1-byte Range request (for the progress
 // totals), downloads it once, and stores it in the browser Cache API, so later visits
@@ -154,8 +155,10 @@ function makeInterruptible(pipe: TextGenerationPipeline): void {
   };
 }
 
-function createPipeline(modelId: string, loadId: number, device: Backend): Promise<TextGenerationPipeline> {
-  return pipeline('text-generation', modelId, {
+function createPipeline(model: ModelInfo, loadId: number, device: Backend): Promise<TextGenerationPipeline> {
+  return pipeline('text-generation', model.id, {
+    // Part of every file URL, and so of the Cache API key: a new revision is never served from an old one's cache.
+    revision: model.revision,
     device,
     dtype: DTYPE,
     progress_callback: (info: ProgressInfo) => {
@@ -183,8 +186,8 @@ function createPipeline(modelId: string, loadId: number, device: Backend): Promi
  * one token is generated before the backend counts as working; that also compiles the
  * shaders ahead of the first real reply. Disposes the pipeline if anything fails.
  */
-async function createGenerator(modelId: string, loadId: number, device: Backend): Promise<TextGenerationPipeline> {
-  const pipe = await createPipeline(modelId, loadId, device);
+async function createGenerator(model: ModelInfo, loadId: number, device: Backend): Promise<TextGenerationPipeline> {
+  const pipe = await createPipeline(model, loadId, device);
   if (device === 'webgpu') {
     try {
       await pipe('שלום', { max_new_tokens: 1, do_sample: false });
@@ -200,7 +203,8 @@ async function handleLoad(message: Extract<UiToWorker, { type: 'load' }>): Promi
   const { loadId, modelId, forceWasm } = message;
   await disposeGenerator();
 
-  if (modelId !== CHAT_MODEL.id && modelId !== AGENT_MODEL.id) {
+  const model = modelById(modelId);
+  if (!model) {
     post({ type: 'error', phase: 'load', loadId, message: `Unknown model "${modelId}".` });
     return;
   }
@@ -214,7 +218,7 @@ async function handleLoad(message: Extract<UiToWorker, { type: 'load' }>): Promi
     }
     const order = backendOrder(support.available, forceWasm === true);
     configureRuntime(order[0]!);
-    const result = await attemptLoad(order, (device) => createGenerator(modelId, loadId, device));
+    const result = await attemptLoad(order, (device) => createGenerator(model, loadId, device));
     if (result.kind === 'fallback') {
       // Not retried here: after a failed WebGPU attempt onnxruntime-web stays broken in
       // this worker (even reading the cached model fails). The UI starts a new worker.
