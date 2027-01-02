@@ -1,0 +1,746 @@
+{
+ "civics": [
+  {
+   "question": "מהו אחוז החסימה בישראל ומה היתרונות והחסרונות שלו בהקשר של שיטה יחסית?",
+   "queryVector": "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",
+   "expected": {
+    "hybrid": [
+     {
+      "index": 1099,
+      "rrf": 0.032266458495966696,
+      "bm25": 24.74619412793144,
+      "bm25_rank": 3,
+      "cosine": 0.8798397295797461,
+      "cosine_rank": 1
+     },
+     {
+      "index": 1083,
+      "rrf": 0.031099324975891997,
+      "bm25": 26.509308469961702,
+      "bm25_rank": 1,
+      "cosine": 0.8452602882573025,
+      "cosine_rank": 8
+     },
+     {
+      "index": 1077,
+      "rrf": 0.031054405392392875,
+      "bm25": 18.313563986549948,
+      "bm25_rank": 7,
+      "cosine": 0.876660628086519,
+      "cosine_rank": 2
+     }
+    ],
+    "bm25": [
+     {
+      "index": 1083,
+      "rrf": 0.031099324975891997,
+      "bm25": 26.509308469961702,
+      "bm25_rank": 1,
+      "cosine": 0.8452602882573025,
+      "cosine_rank": 8
+     },
+     {
+      "index": 1111,
+      "rrf": 0.030621785881252923,
+      "bm25": 25.69517225851276,
+      "bm25_rank": 2,
+      "cosine": 0.8437402456964259,
+      "cosine_rank": 9
+     },
+     {
+      "index": 1099,
+      "rrf": 0.032266458495966696,
+      "bm25": 24.74619412793144,
+      "bm25_rank": 3,
+      "cosine": 0.8798397295797461,
+      "cosine_rank": 1
+     }
+    ],
+    "embedding": [
+     {
+      "index": 1099,
+      "rrf": 0.032266458495966696,
+      "bm25": 24.74619412793144,
+      "bm25_rank": 3,
+      "cosine": 0.8798397295797461,
+      "cosine_rank": 1
+     },
+     {
+      "index": 1077,
+      "rrf": 0.031054405392392875,
+      "bm25": 18.313563986549948,
+      "bm25_rank": 7,
+      "cosine": 0.876660628086519,
+      "cosine_rank": 2
+     },
+     {
+      "index": 1114,
+      "rrf": 0.02886002886002886,
+      "bm25": 15.589186636203404,
+      "bm25_rank": 17,
+      "cosine": 0.8739297328215493,
+      "cosine_rank": 3
+     }
+    ]
+   }
+  },
+  {
+   "question": "מהי הפרדת רשויות ומדוע היא חשובה בדמוקרטיה?",
+   "queryVector": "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",
+   "expected": {
+    "hybrid": [
+     {
+      "index": 191,
+      "rrf": 0.03278688524590164,
+      "bm25": 12.955183777164493,
+      "bm25_rank": 1,
+      "cosine": 0.8876835461805557,
+      "cosine_rank": 1
+     },
+     {
+      "index": 417,
+      "rrf": 0.03128054740957967,
+      "bm25": 11.430115804048722,
+      "bm25_rank": 2,
+      "cosine": 0.8579356391315054,
+      "cosine_rank": 6
+     },
+     {
+      "index": 515,
+      "rrf": 0.03128054740957967,
+      "bm25": 10.442840957220803,
+      "bm25_rank": 6,
+      "cosine": 0.8819749708370885,
+      "cosine_rank": 2
+     }
+    ],
+    "bm25": [
+     {
+      "index": 191,
+      "rrf": 0.03278688524590164,
+      "bm25": 12.955183777164493,
+      "bm25_rank": 1,
+      "cosine": 0.8876835461805557,
+      "cosine_rank": 1
+     },
+     {
+      "index": 417,
+      "rrf": 0.03128054740957967,
+      "bm25": 11.430115804048722,
+      "bm25_rank": 2,
+      "cosine": 0.8579356391315054,
+      "cosine_rank": 6
+     },
+     {
+      "index": 425,
+      "rrf": 0.03125763125763126,
+      "bm25": 11.322741021109673,
+      "bm25_rank": 3,
+      "cosine": 0.8622051096213943,
+      "cosine_rank": 5
+     }
+    ],
+    "embedding": [
+     {
+      "index": 191,
+      "rrf": 0.03278688524590164,
+      "bm25": 12.955183777164493,
+      "bm25_rank": 1,
+      "cosine": 0.8876835461805557,
+      "cosine_rank": 1
+     },
+     {
+      "index": 515,
+      "rrf": 0.03128054740957967,
+      "bm25": 10.442840957220803,
+      "bm25_rank": 6,
+      "cosine": 0.8819749708370885,
+      "cosine_rank": 2
+     },
+     {
+      "index": 399,
+      "rrf": 0.03036576949620428,
+      "bm25": 9.326261634711567,
+      "bm25_rank": 9,
+      "cosine": 0.872421345099154,
+      "cosine_rank": 3
+     }
+    ]
+   }
+  },
+  {
+   "question": "מהי הפרדת רשויות?",
+   "queryVector": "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",
+   "expected": {
+    "hybrid": [
+     {
+      "index": 417,
+      "rrf": 0.03177805800756621,
+      "bm25": 11.430115804048722,
+      "bm25_rank": 1,
+      "cosine": 0.8628432190848012,
+      "cosine_rank": 5
+     },
+     {
+      "index": 515,
+      "rrf": 0.03177805800756621,
+      "bm25": 10.442840957220803,
+      "bm25_rank": 5,
+      "cosine": 0.8930445638267019,
+      "cosine_rank": 1
+     },
+     {
+      "index": 425,
+      "rrf": 0.031754032258064516,
+      "bm25": 11.322741021109673,
+      "bm25_rank": 2,
+      "cosine": 0.87153899639994,
+      "cosine_rank": 4
+     }
+    ],
+    "bm25": [
+     {
+      "index": 417,
+      "rrf": 0.03177805800756621,
+      "bm25": 11.430115804048722,
+      "bm25_rank": 1,
+      "cosine": 0.8628432190848012,
+      "cosine_rank": 5
+     },
+     {
+      "index": 425,
+      "rrf": 0.031754032258064516,
+      "bm25": 11.322741021109673,
+      "bm25_rank": 2,
+      "cosine": 0.87153899639994,
+      "cosine_rank": 4
+     },
+     {
+      "index": 360,
+      "rrf": 0.031746031746031744,
+      "bm25": 11.262131464102737,
+      "bm25_rank": 3,
+      "cosine": 0.8781441403612373,
+      "cosine_rank": 3
+     }
+    ],
+    "embedding": [
+     {
+      "index": 515,
+      "rrf": 0.03177805800756621,
+      "bm25": 10.442840957220803,
+      "bm25_rank": 5,
+      "cosine": 0.8930445638267019,
+      "cosine_rank": 1
+     },
+     {
+      "index": 399,
+      "rrf": 0.03128054740957967,
+      "bm25": 9.326261634711567,
+      "bm25_rank": 6,
+      "cosine": 0.8791499692415166,
+      "cosine_rank": 2
+     },
+     {
+      "index": 360,
+      "rrf": 0.031746031746031744,
+      "bm25": 11.262131464102737,
+      "bm25_rank": 3,
+      "cosine": 0.8781441403612373,
+      "cosine_rank": 3
+     }
+    ]
+   }
+  },
+  {
+   "question": "מהי בירת צרפת?",
+   "queryVector": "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",
+   "expected": {
+    "hybrid": [
+     {
+      "index": 596,
+      "rrf": 0.01639344262295082,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7753531063694721,
+      "cosine_rank": 1
+     },
+     {
+      "index": 592,
+      "rrf": 0.016129032258064516,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7724595302231295,
+      "cosine_rank": 2
+     },
+     {
+      "index": 242,
+      "rrf": 0.015873015873015872,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7711640348486635,
+      "cosine_rank": 3
+     }
+    ],
+    "bm25": [],
+    "embedding": [
+     {
+      "index": 596,
+      "rrf": 0.01639344262295082,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7753531063694721,
+      "cosine_rank": 1
+     },
+     {
+      "index": 592,
+      "rrf": 0.016129032258064516,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7724595302231295,
+      "cosine_rank": 2
+     },
+     {
+      "index": 242,
+      "rrf": 0.015873015873015872,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7711640348486635,
+      "cosine_rank": 3
+     }
+    ]
+   }
+  },
+  {
+   "question": "איך מכינים עוגת שוקולד?",
+   "queryVector": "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",
+   "expected": {
+    "hybrid": [
+     {
+      "index": 774,
+      "rrf": 0.01639344262295082,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7479925900496214,
+      "cosine_rank": 1
+     },
+     {
+      "index": 388,
+      "rrf": 0.016129032258064516,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7454936194870772,
+      "cosine_rank": 2
+     },
+     {
+      "index": 50,
+      "rrf": 0.015873015873015872,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7439630262635862,
+      "cosine_rank": 3
+     }
+    ],
+    "bm25": [],
+    "embedding": [
+     {
+      "index": 774,
+      "rrf": 0.01639344262295082,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7479925900496214,
+      "cosine_rank": 1
+     },
+     {
+      "index": 388,
+      "rrf": 0.016129032258064516,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7454936194870772,
+      "cosine_rank": 2
+     },
+     {
+      "index": 50,
+      "rrf": 0.015873015873015872,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7439630262635862,
+      "cosine_rank": 3
+     }
+    ]
+   }
+  }
+ ],
+ "water_cycle": [
+  {
+   "question": "הסבר את ההבדל בין נקבוביות לחדירות של קרקע, וכיצד שני המאפיינים משפיעים על יכולתה של קרקע לחזיק מים ולהעביר אותם.",
+   "queryVector": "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",
+   "expected": {
+    "hybrid": [
+     {
+      "index": 655,
+      "rrf": 0.03252247488101534,
+      "bm25": 15.82428505931604,
+      "bm25_rank": 1,
+      "cosine": 0.9168825047806745,
+      "cosine_rank": 2
+     },
+     {
+      "index": 704,
+      "rrf": 0.03252247488101534,
+      "bm25": 13.824632369987562,
+      "bm25_rank": 2,
+      "cosine": 0.9207348791734495,
+      "cosine_rank": 1
+     },
+     {
+      "index": 679,
+      "rrf": 0.030798389007344232,
+      "bm25": 12.607670242443145,
+      "bm25_rank": 7,
+      "cosine": 0.9160660876557765,
+      "cosine_rank": 3
+     }
+    ],
+    "bm25": [
+     {
+      "index": 655,
+      "rrf": 0.03252247488101534,
+      "bm25": 15.82428505931604,
+      "bm25_rank": 1,
+      "cosine": 0.9168825047806745,
+      "cosine_rank": 2
+     },
+     {
+      "index": 704,
+      "rrf": 0.03252247488101534,
+      "bm25": 13.824632369987562,
+      "bm25_rank": 2,
+      "cosine": 0.9207348791734495,
+      "cosine_rank": 1
+     },
+     {
+      "index": 693,
+      "rrf": 0.02976190476190476,
+      "bm25": 13.763551817027224,
+      "bm25_rank": 3,
+      "cosine": 0.8817709181761024,
+      "cosine_rank": 12
+     }
+    ],
+    "embedding": [
+     {
+      "index": 704,
+      "rrf": 0.03252247488101534,
+      "bm25": 13.824632369987562,
+      "bm25_rank": 2,
+      "cosine": 0.9207348791734495,
+      "cosine_rank": 1
+     },
+     {
+      "index": 655,
+      "rrf": 0.03252247488101534,
+      "bm25": 15.82428505931604,
+      "bm25_rank": 1,
+      "cosine": 0.9168825047806745,
+      "cosine_rank": 2
+     },
+     {
+      "index": 679,
+      "rrf": 0.030798389007344232,
+      "bm25": 12.607670242443145,
+      "bm25_rank": 7,
+      "cosine": 0.9160660876557765,
+      "cosine_rank": 3
+     }
+    ]
+   }
+  },
+  {
+   "question": "כיצד נוצרים עננים בתהליך ההתעבות?",
+   "queryVector": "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",
+   "expected": {
+    "hybrid": [
+     {
+      "index": 30,
+      "rrf": 0.032266458495966696,
+      "bm25": 11.30828662510523,
+      "bm25_rank": 1,
+      "cosine": 0.88331648782309,
+      "cosine_rank": 3
+     },
+     {
+      "index": 72,
+      "rrf": 0.031754032258064516,
+      "bm25": 10.974996996726366,
+      "bm25_rank": 2,
+      "cosine": 0.876112164101972,
+      "cosine_rank": 4
+     },
+     {
+      "index": 972,
+      "rrf": 0.031099324975891997,
+      "bm25": 9.972592119673896,
+      "bm25_rank": 8,
+      "cosine": 0.8941556623338205,
+      "cosine_rank": 1
+     }
+    ],
+    "bm25": [
+     {
+      "index": 30,
+      "rrf": 0.032266458495966696,
+      "bm25": 11.30828662510523,
+      "bm25_rank": 1,
+      "cosine": 0.88331648782309,
+      "cosine_rank": 3
+     },
+     {
+      "index": 72,
+      "rrf": 0.031754032258064516,
+      "bm25": 10.974996996726366,
+      "bm25_rank": 2,
+      "cosine": 0.876112164101972,
+      "cosine_rank": 4
+     },
+     {
+      "index": 992,
+      "rrf": 0.03057889822595705,
+      "bm25": 10.957968564218737,
+      "bm25_rank": 3,
+      "cosine": 0.8690320219783364,
+      "cosine_rank": 8
+     }
+    ],
+    "embedding": [
+     {
+      "index": 972,
+      "rrf": 0.031099324975891997,
+      "bm25": 9.972592119673896,
+      "bm25_rank": 8,
+      "cosine": 0.8941556623338205,
+      "cosine_rank": 1
+     },
+     {
+      "index": 956,
+      "rrf": 0.028474711270410194,
+      "bm25": 7.561861584484214,
+      "bm25_rank": 21,
+      "cosine": 0.888352366802259,
+      "cosine_rank": 2
+     },
+     {
+      "index": 30,
+      "rrf": 0.032266458495966696,
+      "bm25": 11.30828662510523,
+      "bm25_rank": 1,
+      "cosine": 0.88331648782309,
+      "cosine_rank": 3
+     }
+    ]
+   }
+  },
+  {
+   "question": "איך נוצר גשם?",
+   "queryVector": "P6wcPfa1D7153pi9c2aSvc256j2/8cQ7qf9dPV+8kjyqP2A9sEkju4IXEz1MoHM8O58kPIKQkrwOxgG92eokPY6RdT1qcyK9ahDCPEs8Tb2UsDs9M28ePYY8kLxP14s9Brc7PbnzOD2gYtw77qgXPb1+mT3RLRO98PkPva/bEr2zqIY9Nxb8vMJe1T1HiHY97F9ovE88qbyN5o49aXCcvQvMzLz/nLw8wVSlvH4Gz7tW8xo91bJXPUA9urwlnLE88jSfvTRb/TzJ8ju97Cl4PU2RHT1ioCw92onIPcpAC73n5mu8lygtveVOY7wo+Z0970RdPRu3ebyb8fW6Hw2mvJKHtD3lZto9JtWRPH/eFD3lb8g74pNtvR9GYb21F44930OsvFhzsL3v8jG8iwu1vH7WMztXrRS99BmmPa7Tm7w8Eoe7TRDHO48wfb1J9KY80BynvXGBvD2VwPY8OZ2vvVZ6LT1F2NW7Xv1YPbq1Sj2W5Dy9Z34fvaUpib0ZbKa8p1GTvWdkMz0SGJ09FzFuvai3FT3WJEI8qd6DPSr8P71hu/K8NrOUPd/JvDxh0Im9UkuzPXaAZTvzdZa8C9lrPcOGSz0wN5A9OOO4vfAzLb1IwAe95yg4vI+8vzwJj6O9Z5tePZ57Ur23vgC9LoeFvTmiqr1YM1u98MTjPNWOMroE0968qByNPXWxvjwv3ZI97bpBPdEbUTzlxLg83bCsPVQj0r3Js5A8t2M4PKXiKb2KyjO9ySVzPepijL1jzJg9AckhPXx+izz5dMA9sc8mPFAZ4DzPjRa7kJI+PeIjCTwIJCA9NKS4PIh8vz2IdYS9oZZPvSewjb0+LxU9ItOTPQu+qr3ZIpu9fM8pvVxHK730rWG9eQLJvS797bz0Gi89uEgtvdcxur2OBoW5TZOEPSBITD0elVQ9TS8PPA8oLzx7LWG68HV4PeXrJD3eFgg9Bxp1vYhPSjz9MHa9VlqYvZDRfr3Jvfm7LwmPvQeEAT0dnTQ9E2DJvKfrhTucREo86QcgvaHl3LxVWJC9D15mPbCOW70qKkA9SkyBPVolYj0OF5W8/qGCvZKMcjx0gic9IYsiPSKfRT37goe8Tf45PcYnJ721aYU88/CEPfc8rL3VpGG9UFvnugAGxrxJ+228xNSpu0MxrD0eCTC9lsqSPWYXKbtaque83547vNx/jb2ut129t4r3uzmhWTzSDbu8GKCBu1LoWT1qRMG9/Seru3vl27z62U+9VRCMvD3osr0pWTa9a4VKPedABz0eGFW9PHa9O23Tkb0bp6g8l7a9vSTvPTxwkM69RceXvQk2MT3i0xC9tBxqPcLRWT0ntFW9xwpJvfC+ur0EnSi9SmxkPbeT4jzOlwI+HA9SvXXcdD1D/EE9ERBIvImhkT3NObo9pG4wO62tM71aiES9QNaTPFuxIry+yS27IiZivcZtcT3Y7Vw943LFvP+rpzzTwYO9ODvlPVjb2T3rJBu9i4tXvTKleD0u1Ec9b3WvPZo3CDwMf3G8Ig78vNaX2b1fSjU9h74tvEjZYb0In3y80QVgvaA75TyjEzS9ff+NPRlF5DwJ8Ak8sr1qPeIbO720fCc8upKZvJphVL3qolA9kiEFPbKVjb2VUsM8SNW+uxLXhz1w4+M8BBfVO9wAyz2spT88SS4+vad7tL12PB09+VMqPasIbr2cMho9SkddvXRWW70O9b+8Pbc+vf6QJL2Dur+9gOeoPGPtjDwVyk69qTODvaATwLzAz5G85v5Dvenp7LzAPeu6NGtMvA7F4rz/clC9jenlu1os2z0SUAa9s6YkvMNxeD2XbUS5zdGAva4VyjyBwiG9sZ1yvX1/JTx+epO9SzylvVA5yTzgPY48ll35vVlX+bp52RU9DW2UvLzMpTwCrYK8/dc9vAaO7TvtdoQ9KdeCvUKHnrzczuQ7JRBUvNygB7v8d409O8CWvNI+zLyO12498uoFvf1xpD33/gQ9nzROvQvziLxZy1c8BFulvc7eOr1Z+q894Vc7vEGLt72PWgI9WTE+PUcjsTxXClo9",
+   "expected": {
+    "hybrid": [
+     {
+      "index": 426,
+      "rrf": 0.031544957774465976,
+      "bm25": 6.004310520266518,
+      "bm25_rank": 1,
+      "cosine": 0.8761955861845518,
+      "cosine_rank": 6
+     },
+     {
+      "index": 615,
+      "rrf": 0.030090497737556562,
+      "bm25": 5.564900915479748,
+      "bm25_rank": 8,
+      "cosine": 0.8780329283024793,
+      "cosine_rank": 5
+     },
+     {
+      "index": 418,
+      "rrf": 0.029513888888888888,
+      "bm25": 5.206733698065043,
+      "bm25_rank": 12,
+      "cosine": 0.8803431137171973,
+      "cosine_rank": 4
+     }
+    ],
+    "bm25": [
+     {
+      "index": 426,
+      "rrf": 0.031544957774465976,
+      "bm25": 6.004310520266518,
+      "bm25_rank": 1,
+      "cosine": 0.8761955861845518,
+      "cosine_rank": 6
+     },
+     {
+      "index": 435,
+      "rrf": 0.02736498731424429,
+      "bm25": 5.936083606456596,
+      "bm25_rank": 2,
+      "cosine": 0.8564783845223101,
+      "cosine_rank": 29
+     },
+     {
+      "index": 423,
+      "rrf": 0.0265113137453563,
+      "bm25": 5.8754923439029865,
+      "bm25_rank": 3,
+      "cosine": 0.8551036626811176,
+      "cosine_rank": 34
+     }
+    ],
+    "embedding": [
+     {
+      "index": 395,
+      "rrf": 0.027629397679130595,
+      "bm25": 4.104605055593418,
+      "bm25_rank": 29,
+      "cosine": 0.8866152616339714,
+      "cosine_rank": 1
+     },
+     {
+      "index": 291,
+      "rrf": 0.021876158694846125,
+      "bm25": 2.0468717060675705,
+      "bm25_rank": 114,
+      "cosine": 0.8851956320532239,
+      "cosine_rank": 2
+     },
+     {
+      "index": 213,
+      "rrf": 0.02821869488536155,
+      "bm25": 4.525237344545346,
+      "bm25_rank": 21,
+      "cosine": 0.8838237240154888,
+      "cosine_rank": 3
+     }
+    ]
+   }
+  },
+  {
+   "question": "מהי בירת צרפת?",
+   "queryVector": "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",
+   "expected": {
+    "hybrid": [
+     {
+      "index": 832,
+      "rrf": 0.01639344262295082,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.8088773180064387,
+      "cosine_rank": 1
+     },
+     {
+      "index": 747,
+      "rrf": 0.016129032258064516,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7906633614743827,
+      "cosine_rank": 2
+     },
+     {
+      "index": 770,
+      "rrf": 0.015873015873015872,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7796139730368473,
+      "cosine_rank": 3
+     }
+    ],
+    "bm25": [],
+    "embedding": [
+     {
+      "index": 832,
+      "rrf": 0.01639344262295082,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.8088773180064387,
+      "cosine_rank": 1
+     },
+     {
+      "index": 747,
+      "rrf": 0.016129032258064516,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7906633614743827,
+      "cosine_rank": 2
+     },
+     {
+      "index": 770,
+      "rrf": 0.015873015873015872,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7796139730368473,
+      "cosine_rank": 3
+     }
+    ]
+   }
+  },
+  {
+   "question": "איך מכינים עוגת שוקולד?",
+   "queryVector": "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",
+   "expected": {
+    "hybrid": [
+     {
+      "index": 239,
+      "rrf": 0.01639344262295082,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7895481465302121,
+      "cosine_rank": 1
+     },
+     {
+      "index": 428,
+      "rrf": 0.016129032258064516,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7803848566916263,
+      "cosine_rank": 2
+     },
+     {
+      "index": 440,
+      "rrf": 0.015873015873015872,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7785734721809007,
+      "cosine_rank": 3
+     }
+    ],
+    "bm25": [],
+    "embedding": [
+     {
+      "index": 239,
+      "rrf": 0.01639344262295082,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7895481465302121,
+      "cosine_rank": 1
+     },
+     {
+      "index": 428,
+      "rrf": 0.016129032258064516,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7803848566916263,
+      "cosine_rank": 2
+     },
+     {
+      "index": 440,
+      "rrf": 0.015873015873015872,
+      "bm25": 0,
+      "bm25_rank": null,
+      "cosine": 0.7785734721809007,
+      "cosine_rank": 3
+     }
+    ]
+   }
+  }
+ ]
+}

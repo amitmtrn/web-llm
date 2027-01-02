@@ -39,9 +39,16 @@
 
         <!-- The buttons are made from SUBJECT_ADAPTERS in src/main.ts. -->
         <div id="subject-row" class="subject-row" lang="he" dir="rtl">
-          <span id="subject-label" class="field-label">נושא (LoRA):</span>
+          <span id="subject-label" class="field-label">נושא לימוד:</span>
           <div id="subjects" class="subjects" role="group" aria-labelledby="subject-label"></div>
         </div>
+
+        <!-- Only with a subject. The buttons are made from ANSWER_METHODS in src/main.ts. -->
+        <div id="method-row" class="subject-row" lang="he" dir="rtl" hidden>
+          <span id="method-label" class="field-label">שיטה:</span>
+          <div id="methods" class="subjects" dir="ltr" role="group" aria-labelledby="method-label"></div>
+        </div>
+        <p id="method-note" class="method-note" lang="he" dir="rtl" hidden></p>
 
         <details class="settings">
           <summary>Settings</summary>
@@ -95,7 +102,8 @@
         <p class="cache-note">
           The model files are downloaded once from the Hugging Face Hub and cached by your browser (Cache API), so later
           visits load from disk. Chat mode uses the plain chat model; Agent (JS) mode uses the JS-agent model (each ~863 MB).
-          A subject (נושא) adds a small LoRA adapter (~15 MB) on top of the chat model.
+          With a subject (נושא לימוד), RAG looks up study notes on this device and gives them to the model (~138 MB of search files,
+          downloaded with the first question), LoRA adds a small adapter (~15 MB) on top of the chat model, and RAG + LoRA does both.
           Inference runs on your GPU when the browser supports WebGPU, otherwise on your CPU (WebAssembly, on several
           threads); the badge above shows which. The very first visit reloads the page once to switch multi-threading on. The model itself never sends what you type anywhere.
           In Agent (JS) mode the model can run JavaScript in a sandboxed worker for exact calculations and data processing.

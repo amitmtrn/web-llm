@@ -199,6 +199,16 @@ body {
   outline-offset: -2px;
 }
 
+.method-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.method-note[data-rag-phase='error'] {
+  color: var(--danger);
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -337,6 +347,7 @@ summary:focus-visible {
 
 .banner[hidden],
 .subject-row[hidden],
+.method-note[hidden],
 .field[hidden],
 .progress[hidden],
 .btn[hidden] {
@@ -542,6 +553,39 @@ summary:focus-visible {
 
 .trace-result.error {
   color: var(--danger);
+}
+
+/* RAG: the notes behind an answer, collapsed below its text. */
+.rag-notes {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.rag-notes summary {
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.rag-notes ol {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding-inline-start: 20px;
+}
+
+.rag-notes p {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+}
+
+.rag-notes .rag-low {
+  color: var(--warn);
 }
 
 .msg-tools {

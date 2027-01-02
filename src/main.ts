@@ -15,7 +15,6 @@ import {
 import { buildChatMessages, DEFAULT_SYSTEM_PROMPT, type ChatMessage } from './chat';
 import { agentGenerationOptions, GENERATION_DEFAULTS, MAX_NEW_TOKENS_RANGE, TEMPERATURE_RANGE } from './generation';
 import {
-  adapterSizeMB,
   CHAT_MODEL,
   modelDescription,
   modelForMode,
@@ -26,9 +25,13 @@ import {
   type AppMode,
   type SubjectId,
 } from './models';
+import { ensureCrossOriginIsolation } from './coi';
 import { filePercent, formatBytes, overallProgress } from './progress';
 import { loadMessage, type GenerationOptions, type UiToWorker, type WorkerToUi } from './protocol';
-import { ensureCrossOriginIsolation } from './coi';
+import { ANSWER_METHODS, megabytes, parseMethod, usesLora, type Subject } from './rag/config';
+import { RagController, type RagView } from './rag/controller';
+import type { Retrieval } from './rag/knowledge';
+import { buildRagMessages } from './rag/prompt';
 import {
   backendTooltip,
   describeBackend,
@@ -39,16 +42,20 @@ import {
 } from './runtime';
 import {
   canClear,
+  canSelectMethod,
   canSelectSubject,
   canSend,
   canStop,
   initialState,
   needsFreshWorker,
   reducer,
+  showsMethods,
   statusLabel,
   subjectToLoad,
+  subjectToRetrieve,
   type Action,
   type AppState,
+  type StoredMessage,
 } from './state';
 import { hebrewSystemVoice, TtsController, type TtsEngine } from './tts/controller';
 
@@ -68,6 +75,9 @@ const dom = {
   model: el<HTMLDivElement>('model'),
   subjectRow: el<HTMLDivElement>('subject-row'),
   subjects: el<HTMLDivElement>('subjects'),
+  methodRow: el<HTMLDivElement>('method-row'),
+  methods: el<HTMLDivElement>('methods'),
+  methodNote: el<HTMLParagraphElement>('method-note'),
   load: el<HTMLButtonElement>('load'),
   systemPrompt: el<HTMLTextAreaElement>('system-prompt'),
   temperature: el<HTMLInputElement>('temperature'),
@@ -130,6 +140,7 @@ const KEY_TEMPERATURE = `${CHAT_MODEL.id}:temperature`;
 const KEY_MAX_TOKENS = `${CHAT_MODEL.id}:maxTokens`;
 const KEY_MODE = 'mode';
 const KEY_SUBJECT = `${CHAT_MODEL.id}:subject`;
+const KEY_METHOD = `${CHAT_MODEL.id}:method`;
 
 const readTemperature = (raw: string): number =>
   clampNumber(raw, TEMPERATURE_RANGE.min, TEMPERATURE_RANGE.max, GENERATION_DEFAULTS.temperature);
@@ -159,7 +170,7 @@ function generationOptions(): GenerationOptions {
 // State
 // ---------------------------------------------------------------------------
 
-let state: AppState = initialState(savedMode, savedSubject);
+let state: AppState = initialState(savedMode, savedSubject, parseMethod(loadSetting(KEY_METHOD)));
 let renderQueued = false;
 
 function scheduleRender(): void {
@@ -204,6 +215,15 @@ dom.ttsVoice.addEventListener('change', () => {
   tts.stop();
   saveSetting('ttsVoice', dom.ttsVoice.value);
 });
+
+// ---------------------------------------------------------------------------
+// Retrieval (RAG)
+// ---------------------------------------------------------------------------
+
+// Nothing is downloaded and no worker starts until the first question with a RAG method.
+const rag = new RagController(scheduleRender);
+/** The turn (`state.requestId`) whose notes are being looked up; its generation has not started. */
+let retrievingFor: number | null = null;
 
 // ---------------------------------------------------------------------------
 // Worker
@@ -261,6 +281,12 @@ function failPendingGenerations(message: string): void {
 }
 
 function stopGenerating(): void {
+  if (retrievingFor === state.requestId) {
+    // Nothing is being generated yet. A download goes on in the background and is cached.
+    const stats = { numTokens: 0, durationMs: 0, stopped: true };
+    dispatch({ type: 'GENERATE_DONE', requestId: state.requestId, text: '', stats });
+    return;
+  }
   agentAbort?.abort();
   send({ type: 'stop' });
 }
@@ -354,13 +380,43 @@ function switchMode(newMode: AppMode): void {
   startLoad(true);
 }
 
-/** Loads the model again with this subject's adapter; the base model comes from the browser cache. */
-function selectSubject(subject: SubjectId): void {
+/**
+ * Applies a subject or method choice. The model is loaded again only if that changes the
+ * adapter it needs; the base model then comes from the browser cache.
+ */
+function select(action: Extract<Action, { type: 'SELECT_SUBJECT' | 'SELECT_METHOD' }>): void {
   const before = state;
-  dispatch({ type: 'SELECT_SUBJECT', subject });
+  dispatch(action);
   if (state === before) return;
-  saveSetting(KEY_SUBJECT, subject);
-  startLoad();
+  if (action.type === 'SELECT_SUBJECT') saveSetting(KEY_SUBJECT, action.subject);
+  else saveSetting(KEY_METHOD, action.method);
+  if (subjectToLoad(state) !== subjectToLoad(before)) startLoad();
+}
+
+/**
+ * The messages for a RAG turn, after looking up notes for its question. Null if the turn
+ * ended meanwhile. `history` is the conversation up to and including the question.
+ */
+async function retrieveForTurn(
+  requestId: number,
+  subject: Subject,
+  systemPrompt: string,
+  history: readonly StoredMessage[],
+): Promise<ChatMessage[] | null> {
+  retrievingFor = requestId;
+  try {
+    const retrieval = await rag.retrieve(subject, history[history.length - 1]!.content);
+    if (state.status !== 'generating' || state.requestId !== requestId) return null;
+    dispatch({ type: 'RAG_RETRIEVED', requestId, retrieval });
+    return buildRagMessages(systemPrompt, history, retrieval);
+  } catch (error) {
+    // No `onWebGpu`: this says nothing about the backend of the chat model.
+    const message = `RAG: ${error instanceof Error ? error.message : String(error)}`;
+    dispatch({ type: 'GENERATE_ERROR', requestId, message });
+    return null;
+  } finally {
+    if (retrievingFor === requestId) retrievingFor = null;
+  }
 }
 
 function submit(): void {
@@ -383,16 +439,26 @@ function submit(): void {
 
   if (!agent) {
     // Plain chat: one generation, streamed straight into the reply.
-    generateOnce(buildChatMessages(dom.systemPrompt.value, state.messages), generationOptions(), (text) =>
-      dispatch({ type: 'TOKEN', requestId, text }),
-    ).then((result) => {
-      dispatch({
-        type: 'GENERATE_DONE',
-        requestId,
-        text: result.text,
-        stats: { numTokens: result.numTokens, durationMs: result.durationMs ?? 0, stopped: result.stopped === true },
+    const options = generationOptions();
+    const generate = (messages: ChatMessage[]): Promise<void> =>
+      generateOnce(messages, options, (text) => dispatch({ type: 'TOKEN', requestId, text })).then((result) => {
+        dispatch({
+          type: 'GENERATE_DONE',
+          requestId,
+          text: result.text,
+          stats: { numTokens: result.numTokens, durationMs: result.durationMs ?? 0, stopped: result.stopped === true },
+        });
+      }, fail);
+
+    const history = state.messages.slice(0, -1); // without the empty reply
+    const systemPrompt = dom.systemPrompt.value;
+    const subject = subjectToRetrieve(state);
+    if (subject === null) void generate(buildChatMessages(systemPrompt, history));
+    else {
+      void retrieveForTurn(requestId, subject, systemPrompt, history).then((messages) => {
+        if (messages) return generate(messages);
       });
-    }, fail);
+    }
     return;
   }
 
@@ -470,7 +536,7 @@ dom.messages.addEventListener('click', (event) => {
   const message = state.messages[index];
   // Runs inside the click, so the AudioContext may start (Safari / iOS autoplay rules).
   // `content` is only the final answer: an agent reply's thoughts and tool calls live in
-  // `message.agent` and are never read aloud.
+  // `message.agent`, the notes behind a RAG answer in `message.rag`. They are never read aloud.
   if (message && message.role === 'assistant') tts.toggle(index, message.content, ttsEngine());
 });
 
@@ -481,24 +547,26 @@ for (const btn of modeButtons) {
   });
 }
 
-const subjectButtons = [{ id: 'none' as SubjectId, label: NO_SUBJECT_LABEL, size: '' }]
-  .concat(SUBJECT_ADAPTERS.map((a) => ({ id: a.id, label: a.label, size: `+${adapterSizeMB(a)} MB` })))
-  .map(({ id, label, size }) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'subject-btn';
-    button.dataset.subject = id;
-    button.textContent = label;
-    if (size) {
-      const small = document.createElement('small');
-      small.dir = 'ltr';
-      small.textContent = size;
-      button.append(' ', small);
-    }
-    button.addEventListener('click', () => selectSubject(id));
-    return button;
-  });
+/** A button of the subject or method row; `data-subject` / `data-method` holds its id. */
+function choiceButton(kind: 'subject' | 'method', id: string, label: string, onClick: () => void): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'subject-btn';
+  button.dataset[kind] = id;
+  button.textContent = label;
+  button.addEventListener('click', onClick);
+  return button;
+}
+
+const subjectButtons = [{ id: 'none' as SubjectId, label: NO_SUBJECT_LABEL }, ...SUBJECT_ADAPTERS].map(({ id, label }) =>
+  choiceButton('subject', id, label, () => select({ type: 'SELECT_SUBJECT', subject: id })),
+);
 dom.subjects.append(...subjectButtons);
+
+const methodButtons = ANSWER_METHODS.map(({ id, label }) =>
+  choiceButton('method', id, label, () => select({ type: 'SELECT_METHOD', method: id })),
+);
+dom.methods.append(...methodButtons);
 
 let stickToBottom = true;
 dom.messages.addEventListener('scroll', () => {
@@ -743,6 +811,55 @@ function renderAgentTrace(bubble: HTMLDivElement, trace: AgentTrace | undefined,
   }
 }
 
+/** The notes each <details> currently shows, so it is only rebuilt when they changed. */
+const renderedNotes = new WeakMap<HTMLElement, Retrieval>();
+
+/** The collapsed list of retrieved notes under a RAG answer. Not part of the answer: never read aloud. */
+function renderNotes(bubble: HTMLDivElement, retrieval: Retrieval | undefined): void {
+  let details = bubble.querySelector<HTMLDetailsElement>(':scope > .rag-notes');
+  if (!retrieval) {
+    details?.remove();
+    return;
+  }
+  if (details && renderedNotes.get(details) === retrieval) return;
+  details?.remove();
+  details = document.createElement('details');
+  details.className = 'rag-notes';
+  details.lang = 'he';
+  details.dir = 'rtl';
+  details.dataset.ragNotes = '';
+  details.dataset.confidence = retrieval.lowConfidence ? 'low' : 'ok';
+  details.dataset.topCosine = retrieval.topCosine.toFixed(4);
+
+  const summary = document.createElement('summary');
+  summary.textContent = `קטעים שאותרו בחומר הלימוד (${retrieval.passages.length})`;
+  details.append(summary);
+  if (retrieval.lowConfidence) {
+    const badge = document.createElement('span');
+    badge.className = 'rag-low';
+    badge.textContent = 'התאמה נמוכה';
+    summary.append(' · ', badge);
+    const note = document.createElement('p');
+    note.className = 'rag-low';
+    note.textContent = 'נראה שחומר הלימוד אינו מכסה את השאלה, ולכן הקטעים האלה לא נמסרו למודל.';
+    details.append(note);
+  }
+  const list = document.createElement('ol');
+  for (const passage of retrieval.passages) {
+    const item = document.createElement('li');
+    item.dataset.noteId = passage.id;
+    const title = document.createElement('strong');
+    title.textContent = passage.title;
+    const text = document.createElement('p');
+    text.textContent = passage.text;
+    item.append(title, text);
+    list.append(item);
+  }
+  details.append(list);
+  renderedNotes.set(details, retrieval);
+  bubble.insertBefore(details, bubble.querySelector(':scope > .msg-tools'));
+}
+
 function renderMessages(): void {
   const { messages } = state;
   const container = dom.messages;
@@ -780,11 +897,13 @@ function renderMessages(): void {
       // Hebrew text reads right-to-left, English left-to-right.
       text.dir = 'auto';
       text.lang = 'he';
-      // Below the trace (if any), above the speaker button.
-      bubble.insertBefore(text, bubble.querySelector(':scope > .msg-tools'));
+      // Below the trace (if any), above the notes and the speaker button.
+      bubble.insertBefore(text, bubble.querySelector(':scope > .rag-notes, :scope > .msg-tools'));
     }
     // Model output is always rendered as plain text, never as HTML.
     if (text.textContent !== message.content) text.textContent = message.content;
+
+    renderNotes(bubble, message.role === 'assistant' ? message.rag : undefined);
 
     // A finished reply gets a speaker button; a reply still streaming does not.
     const speakable = message.role === 'assistant' && !pending && message.content.trim() !== '';
@@ -844,6 +963,53 @@ function renderSubjects(): void {
   }
 }
 
+/** A size inside right-to-left text, kept in reading order with Unicode isolates. */
+const isolated = (text: string): string => `\u2066${text}\u2069`;
+
+function ragNoteText(view: RagView): string {
+  switch (view.phase) {
+    case 'loading': {
+      const { loaded = 0, total = 0, percent = 0 } = view.progress ?? {};
+      return percent >= 99.9
+        ? 'מכין את החיפוש בחומר הלימוד…'
+        : `טוען את קובצי החיפוש: ${isolated(`${percent.toFixed(0)}% · ${megabytes(loaded)} / ${megabytes(total)}`)}`;
+    }
+    case 'searching':
+      return 'מחפש בחומר הלימוד…';
+    case 'ready': {
+      const from = (source: 'cache' | 'network' | undefined): string => (source === 'cache' ? 'מהמטמון' : 'הורדו עכשיו');
+      return `החיפוש מוכן · קטעים: ${from(view.sources?.knowledge)} · מודל החיפוש: ${from(view.sources?.model)}`;
+    }
+    case 'error':
+      return 'טעינת קובצי החיפוש נכשלה. שליחת שאלה תנסה שוב.';
+    case 'idle':
+      return `קובצי החיפוש (${isolated(megabytes(view.bytesToLoad))}) יורדים פעם אחת, עם השאלה הראשונה, ונשמרים במטמון`;
+  }
+}
+
+function renderMethods(): void {
+  dom.methodRow.hidden = !showsMethods(state);
+  for (const btn of methodButtons) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.method === state.method));
+    btn.disabled = !canSelectMethod(state);
+  }
+
+  const parts: string[] = [];
+  const adapter = subjectById(state.subject);
+  if (showsMethods(state) && adapter && usesLora(state.method)) {
+    parts.push(`מתאם LoRA: ${isolated(megabytes(adapter.sizeBytes))}, יורד פעם אחת ונשמר במטמון`);
+  }
+  const subject = subjectToRetrieve(state);
+  const view = subject === null ? null : rag.view(subject);
+  if (view) parts.push(ragNoteText(view));
+  dom.methodNote.hidden = parts.length === 0;
+  const text = parts.join(' · ');
+  if (dom.methodNote.textContent !== text) dom.methodNote.textContent = text;
+  dom.methodNote.dataset.ragPhase = view?.phase ?? 'off';
+  dom.methodNote.dataset.knowledgeSource = view?.sources?.knowledge ?? '';
+  dom.methodNote.dataset.modelSource = view?.sources?.model ?? '';
+}
+
 function render(): void {
   renderStatus();
   renderLoadButton();
@@ -853,6 +1019,7 @@ function render(): void {
   renderComposer();
   renderModeSwitch();
   renderSubjects();
+  renderMethods();
   // Update model display for current mode
   const currentModel = modelForMode(state.mode);
   dom.model.textContent = modelDescription(currentModel);

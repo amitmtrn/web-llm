@@ -123,10 +123,6 @@ export function adapterFileName(adapter: SubjectAdapter): string {
   return `LoRA ${adapter.file}`;
 }
 
-export function adapterSizeMB(adapter: SubjectAdapter): number {
-  return Math.round(adapter.sizeBytes / 1e6);
-}
-
 /** An entry of ONNX Runtime's `externalData`. Transformers.js replaces a string `data` (a path in the repo) by the file. */
 export interface ExternalDataEntry {
   path: string;

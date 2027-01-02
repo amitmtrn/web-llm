@@ -52,20 +52,61 @@ repeat. It is therefore disabled: when it is 0, `generationConfig()` leaves the 
 straight into the bubble. No agent loop, no tools. An optional system prompt from **Settings** is prepended as
 a system message.
 
-### Subjects (LoRA)
+### Subjects and methods
 
-The **נושא (LoRA)** selector adds a small subject adapter (~15 MB) on top of the chat model: **אזרחות** (civics) or
-**מחזור המים** (water cycle), from
+**נושא לימוד** picks a subject: **אזרחות** (civics) or **מחזור המים** (water cycle). With a subject, **שיטה** picks how
+its material is used; **ללא נושא** is the plain chat model and has no method.
+
+| Method | Chat model | Study notes | Extra download (once) |
+| --- | --- | --- | --- |
+| LoRA | with the subject's adapter | – | 14.9 MB |
+| **RAG** (default) | plain | top 3 notes in the prompt | 138.0 MB |
+| RAG + LoRA | with the subject's adapter | top 3 notes in the prompt | both |
+
+The model is loaded again only when the adapter it needs changes (`subjectToLoad()` in `src/state.ts`): not between
+LoRA and RAG + LoRA, and not between subjects with RAG. The conversation is kept, and the status badge shows what is
+active (`Ready · RAG: אזרחות`).
+
+**LoRA.** The adapters come from
 [`amit7000/hebrew-gemma-3-1b-subject-loras`](https://huggingface.co/amit7000/hebrew-gemma-3-1b-subject-loras).
-**ללא נושא** is the plain chat model, loaded exactly as without this feature.
 
-- Picking a subject loads the model again in a new worker, with `onnx/model_q4_lora.onnx`: a second graph that reads
+- Loading one starts a new worker with `onnx/model_q4_lora.onnx`: a second graph that reads
   the *same* ten base chunks plus one external-data file, `model_q4.onnx_lora`, which is the adapter. The chunks come
   from the cache Transformers.js already filled, so only the graph (0.75 MB) and the adapter are downloaded.
 - Adapters are kept in their own cache (`web-llm-lora-adapters-v1`) and checked for their exact size (`src/adapter.ts`).
-- The conversation is kept; the status badge shows the active adapter (`Ready · LoRA: אזרחות`).
-- To add a subject: upload its `lora.bin`, update `LORA_REVISION`, and extend `SubjectId` and `SUBJECT_ADAPTERS` in
-  `src/models.ts`.
+
+**RAG.** Retrieval runs on this device, in its own worker (`src/rag/`), on the CPU:
+
+- The question is embedded with [`Xenova/multilingual-e5-small`](https://huggingface.co/Xenova/multilingual-e5-small)
+  (q8, prefix `query: `). The notes are ranked by Hebrew-aware BM25 and by cosine similarity with their precomputed
+  embeddings, the two rankings are fused (reciprocal rank fusion, k = 60), and the top 3 go into the prompt.
+  `src/rag/hebrew.ts` and `src/rag/retrieval.ts` are typed copies of the evaluated code; a test pins their output.
+- Nothing is downloaded until the first question with a RAG method: the embedding model (135.4 MB, pinned to a commit,
+  from the Hugging Face Hub, in the Transformers.js cache) and the subject's notes and embeddings (2.7 MB for civics,
+  2.5 MB for water cycle, from `public/rag/`, in the cache `web-llm-rag-v1`). The line under the method switch shows
+  the size, the progress, and whether the files came from the cache. If the chat model runs on WebGPU, the CPU build of
+  ONNX Runtime (14.8 MB, ~3.9 MB gzipped) is fetched from this site as well.
+- The prompt (`src/rag/prompt.ts`) replaces only the current user turn sent to the model. The stored conversation keeps
+  the original question and the answer, so later turns carry no passages. The notes are shown in a collapsed section
+  under the answer, and 🔊 does not read them.
+- **Low confidence:** if the best cosine similarity of any note is below **0.85** (`LOW_CONFIDENCE_COSINE` in
+  `src/rag/config.ts`), the model is told that the notes do not cover the question, without the passages, and the notes
+  section is marked. Best cosine measured with the shipped embeddings:
+
+  | Questions | civics | water cycle |
+  | --- | --- | --- |
+  | 64 held-out (32 each) | 0.868 – 0.940 | 0.876 – 0.938 |
+  | 18 off-topic | 0.748 – 0.827 | 0.733 – 0.821 |
+  | "מהי בירת צרפת?" | 0.775 | 0.809 |
+  | "איך מכינים עוגת שוקולד?" | 0.748 | 0.790 |
+  | the other subject's 32 | 0.787 – 0.854 | 0.767 – 0.843 |
+  | 7 short ones on the subject | 0.853 – 0.931 | 0.829 – 0.902 |
+
+  Limits: a bare one-word question can be flagged by mistake ("עיבוי", 0.829), a follow-up such as "תסביר שוב" is looked
+  up by its own words only, and the 1B model often answers without mentioning that the notes do not cover the question.
+
+To add a subject: upload its `lora.bin`, update `LORA_REVISION`, extend `SubjectId` and `SUBJECT_ADAPTERS` in
+`src/models.ts`, put its notes and embeddings in `public/rag/`, and add them to `KNOWLEDGE` in `src/rag/config.ts`.
 
 ## Agent (JS) mode
 
@@ -236,8 +277,8 @@ its thought (`buildAgentHistory()` in `src/agent/trace.ts`), trimmed like plain 
   small `.mjs` loader. The worker points `env.backends.onnx.wasm.wasmPaths` at them. The build is chosen once per
   worker. If the WebGPU attempt fails, the worker is not reused (ONNX Runtime is left unusable in it): the page
   starts a new worker, which loads the model on WASM with the CPU-only build. The only third-party requests
-  go to the Hugging Face Hub: the chat or agent model when you press **Load model**, and the text-to-speech models
-  (below) on the first click of a 🔊 button.
+  go to the Hugging Face Hub: the chat or agent model when you press **Load model**, a subject's adapter, the embedding
+  model on the first RAG question, and the text-to-speech models (below) on the first click of a 🔊 button.
 
 ## Read aloud (Hebrew text-to-speech)
 
@@ -295,7 +336,7 @@ sentence starts, and longer on phones.
 - After the download, the model still has to be initialized from the browser cache on every load.
 - You need enough free memory: ~863 MB of files plus working memory, so expect a few GB for the tab.
   Low-memory phones may fail to load it.
-- Settings (mode, subject, system prompt, temperature, max new tokens, read-aloud voice) are remembered in `localStorage`.
+- Settings (mode, subject, method, system prompt, temperature, max new tokens, read-aloud voice) are remembered in `localStorage`.
 
 ## Run locally
 
@@ -322,7 +363,16 @@ src/progress.ts       download progress aggregation across files
 src/runtime.ts        backend selection: WebGPU detection, fallback to WASM, WASM thread count, badge text
 src/coi.ts            cross-origin isolation: service worker registration and the reload-once guard
 src/models.ts         the two models and the subject adapters (Hub repo id, label, size, chunks) and their URLs
+src/download.ts       downloading a file of a known size once, through the Cache API
 src/adapter.ts        subject LoRA adapters: download, cache, and the pipeline options that load one
+src/rag/config.ts     answer methods, the confidence threshold, RAG files and their sizes
+src/rag/hebrew.ts     Hebrew tokenizing and prefix stripping for BM25
+src/rag/retrieval.ts  BM25 + cosine + reciprocal rank fusion
+src/rag/knowledge.ts  loading a subject's notes and embeddings, retrieval over them
+src/rag/prompt.ts     the RAG prompt and the messages of a RAG turn
+src/rag/worker.ts     Web Worker: question embedding (Transformers.js, CPU) and search
+src/rag/controller.ts UI side of retrieval: worker wiring and what the UI shows
+src/rag/protocol.ts   typed UI ⇄ retrieval worker messages
 src/generation.ts     generation defaults and the arguments passed to the pipeline
 src/agent/format.ts   Agent (JS) mode: the system prompt, parsing <think> / <tool_call>, formatting <tool_response>
 src/agent/loop.ts     Agent (JS) mode: the generate -> tool -> generate loop (runAgentTurn)
@@ -339,6 +389,7 @@ src/tts/renikud.ts    ReNikud G2P tokenizer and decoder (+ renikud-meta.json: it
 src/tts/piper.ts      phonemes -> Piper input ids (+ piper-voice.json: the voice's phoneme table)
 src/tts/playback.ts   ordering and timing of streamed sentence audio
 public/tts/           espeak-ng WebAssembly build (English phonemizer), served as static files
+public/rag/           study notes and their precomputed e5 embeddings, served as static files
 public/coi-serviceworker.js  adds COOP/COEP headers so WASM threads work on GitHub Pages
 tests/                vitest unit tests for the pure modules above
 ```
@@ -362,7 +413,7 @@ run time. `tests/models.test.ts` fails the build if a `public/models/` folder re
 One-time setup: in the repository's **Settings → Pages**, set **Source** to **GitHub Actions**.
 
 The site is served from a sub-path, so `vite.config.ts` sets `base: '/web-llm/'`; the worker chunk and the ONNX
-Runtime assets are all emitted under `/web-llm/assets/`. Files in `public/` (the service worker, the espeak-ng build)
+Runtime assets are all emitted under `/web-llm/assets/`. Files in `public/` (the service worker, the espeak-ng build, the study notes)
 are copied to the site root, `/web-llm/`. Nothing needs to be configured on GitHub for the service worker.
 
 ## Credits

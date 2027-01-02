@@ -522,6 +522,7 @@ describe('mode switching', () => {
 describe('subject (LoRA) selection', () => {
   const pick = (from: AppState, subject: 'none' | 'civics' | 'water_cycle'): AppState =>
     reducer(from, { type: 'SELECT_SUBJECT', subject });
+  const lora = (from: AppState): AppState => ({ ...from, method: 'lora' });
 
   it('starts without a subject, or with the saved one', () => {
     expect(initialState()).toMatchObject({ subject: 'none', loadedSubject: null });
@@ -529,7 +530,7 @@ describe('subject (LoRA) selection', () => {
   });
 
   it('shows the adapter being loaded, then the one that is active', () => {
-    const picked = pick(ready(), 'civics');
+    const picked = pick(lora(ready()), 'civics');
     expect(subjectToLoad(picked)).toBe('civics');
     expect(statusLabel(picked)).toBe('Ready'); // the plain model is still the loaded one
     const load = reducer(picked, { type: 'LOAD_START', modelId: CHAT_MODEL_ID });
@@ -541,7 +542,7 @@ describe('subject (LoRA) selection', () => {
   });
 
   it('switching subjects supersedes a load in flight and keeps the conversation', () => {
-    const chatted = run([{ type: 'GENERATE_DONE', requestId: 2, text: 'hi', stats }], generating());
+    const chatted = lora(run([{ type: 'GENERATE_DONE', requestId: 2, text: 'hi', stats }], generating()));
     const first = reducer(pick(chatted, 'civics'), { type: 'LOAD_START', modelId: CHAT_MODEL_ID });
     const second = reducer(pick(first, 'water_cycle'), { type: 'LOAD_START', modelId: CHAT_MODEL_ID });
     expect(reducer(second, { type: 'LOAD_READY', loadId: 2, subject: 'civics' })).toBe(second);
@@ -551,7 +552,7 @@ describe('subject (LoRA) selection', () => {
   });
 
   it('going back to none loads the plain model', () => {
-    const state = reducer(pick(initialState('chat', 'civics'), 'none'), { type: 'LOAD_START', modelId: CHAT_MODEL_ID });
+    const state = reducer(pick(initialState('chat', 'civics', 'lora'), 'none'), { type: 'LOAD_START', modelId: CHAT_MODEL_ID });
     expect(subjectToLoad(state)).toBe('none');
     expect(statusLabel(state)).toBe('Loading model…');
   });
@@ -569,7 +570,7 @@ describe('subject (LoRA) selection', () => {
   });
 
   it('agent mode never loads an adapter; the choice is back in chat mode', () => {
-    const agent = reducer(initialState('chat', 'civics'), { type: 'SWITCH_MODE', mode: 'agent', modelId: AGENT_MODEL_ID });
+    const agent = reducer(initialState('chat', 'civics', 'lora'), { type: 'SWITCH_MODE', mode: 'agent', modelId: AGENT_MODEL_ID });
     expect(subjectToLoad(agent)).toBe('none');
     const load = reducer(agent, { type: 'LOAD_START', modelId: AGENT_MODEL_ID });
     expect(statusLabel(load)).toBe('Loading model…');
@@ -578,7 +579,7 @@ describe('subject (LoRA) selection', () => {
   });
 
   it('a WebGPU fallback keeps the subject for the restarted load', () => {
-    const load = reducer(initialState('chat', 'civics'), { type: 'LOAD_START', modelId: CHAT_MODEL_ID });
+    const load = reducer(initialState('chat', 'civics', 'lora'), { type: 'LOAD_START', modelId: CHAT_MODEL_ID });
     const fallback = reducer(load, { type: 'LOAD_FALLBACK', loadId: 1, reason: 'x' });
     expect(subjectToLoad(fallback)).toBe('civics');
   });

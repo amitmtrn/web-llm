@@ -1,0 +1,7 @@
+{
+  "model": "Xenova/multilingual-e5-small",
+  "dtype": "q8",
+  "dim": 384,
+  "count": 1152,
+  "sha256": "aa57514c001113449a3fe98305f22f3caf9f50ac4bbc91df90d03de2ffd98652"
+}

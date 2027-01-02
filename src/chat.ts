@@ -50,6 +50,15 @@ export function trimHistory(history: readonly ChatMessage[], options: BuildOptio
 }
 
 /**
+ * Drops a user message that never got a reply (stopped or failed before any text): the
+ * Gemma chat template rejects two user turns in a row, so every later turn would fail.
+ */
+function dropUnanswered(history: readonly ChatMessage[]): ChatMessage[] {
+  const turns = history.filter((m) => m.role !== 'system' && m.content.trim() !== '');
+  return turns.filter((m, i) => !(m.role === 'user' && turns[i + 1]?.role === 'user'));
+}
+
+/**
  * Builds the messages array passed to the text-generation pipeline: an optional
  * system message (omitted when the prompt is blank) followed by trimmed history.
  */
@@ -61,7 +70,7 @@ export function buildChatMessages(
   const messages: ChatMessage[] = [];
   const system = systemPrompt.trim();
   if (system !== '') messages.push({ role: 'system', content: system });
-  messages.push(...trimHistory(history, options));
+  messages.push(...trimHistory(dropUnanswered(history), options));
   return messages;
 }
 

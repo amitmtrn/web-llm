@@ -3,7 +3,18 @@ import { EMPTY_TRACE, settleTrace, traceHasContent, type AgentTrace, type Traced
 import { applyProgress, EMPTY_PROGRESS, type FileProgressEvent, type ProgressState } from './progress';
 import { modelForMode, subjectById, type AppMode, type SubjectId } from './models';
 
+import { DEFAULT_METHOD, methodLabel, usesLora, usesRag, type AnswerMethod, type Subject } from './rag/config';
+import type { Retrieval } from './rag/knowledge';
+
 export type { AppMode } from './models';
+
+/**
+ * A message as the UI keeps it. `content` is only what the user or the model wrote; the
+ * notes behind a RAG answer are next to it, so they are never sent again or read aloud.
+ */
+export interface StoredMessage extends TracedMessage {
+  rag?: Retrieval;
+}
 
 export type Status = 'idle' | 'loading' | 'ready' | 'generating' | 'error';
 
@@ -19,16 +30,18 @@ export interface AppState {
   modelId: string;
   /** The current mode (chat or agent). */
   mode: AppMode;
-  /** The subject (LoRA adapter) picked for Chat mode. Kept, but not used, in Agent mode. */
+  /** The subject picked for Chat mode. Kept, but not used, in Agent mode. */
   subject: SubjectId;
+  /** How the subject's knowledge is used. Kept, but not used, without a subject and in Agent mode. */
+  method: AnswerMethod;
   /** The subject the loaded model really has; null while no model is loaded. */
   loadedSubject: SubjectId | null;
   /** Assistant replies made in Agent Mode also carry their trace (thoughts, tool calls). */
-  messages: TracedMessage[];
+  messages: StoredMessage[];
   /** Saved messages for chat mode (when switching to agent). */
-  chatMessages: TracedMessage[];
+  chatMessages: StoredMessage[];
   /** Saved messages for agent mode (when switching to chat). */
-  agentMessages: TracedMessage[];
+  agentMessages: StoredMessage[];
   progress: ProgressState;
   /** Load failure (status 'error') or a generation failure (status stays 'ready'). */
   error: string | null;
@@ -55,6 +68,8 @@ export type Action =
   | { type: 'SEND'; content: string; agent?: boolean }
   | { type: 'TOKEN'; requestId: number; text: string }
   | { type: 'GENERATE_DONE'; requestId: number; text: string; stats: GenerationStats }
+  /** RAG: the notes found for the question being answered. */
+  | { type: 'RAG_RETRIEVED'; requestId: number; retrieval: Retrieval }
   /** Agent Mode: progress of the thoughts and tool calls of the reply being made. */
   | { type: 'AGENT_UPDATE'; requestId: number; trace: AgentTrace }
   /** Agent Mode: the answer text streamed so far is void (a tool call followed it). */
@@ -65,15 +80,22 @@ export type Action =
   | { type: 'GENERATE_ERROR'; requestId: number; message: string; onWebGpu?: boolean }
   | { type: 'CLEAR' }
   | { type: 'DISMISS_ERROR' }
-  /** Chat mode only; the caller starts the load that applies it. */
+  /** Chat mode only; the caller starts a load if `subjectToLoad` changed. */
   | { type: 'SELECT_SUBJECT'; subject: SubjectId }
+  /** Chat mode with a subject only; the caller starts a load if `subjectToLoad` changed. */
+  | { type: 'SELECT_METHOD'; method: AnswerMethod }
   | { type: 'SWITCH_MODE'; mode: AppMode; modelId: string };
 
-export function initialState(mode: AppMode = 'chat', subject: SubjectId = 'none'): AppState {
+export function initialState(
+  mode: AppMode = 'chat',
+  subject: SubjectId = 'none',
+  method: AnswerMethod = DEFAULT_METHOD,
+): AppState {
   return {
     status: 'idle',
     mode,
     subject,
+    method,
     loadedSubject: null,
     modelId: modelForMode(mode).id,
     messages: [],
@@ -92,7 +114,7 @@ export function initialState(mode: AppMode = 'chat', subject: SubjectId = 'none'
  * Ends a trailing assistant message that will get no more text: it is removed if it has
  * neither text nor any trace worth showing, and a trace still marked as working is settled.
  */
-function dropEmptyAssistantTail(messages: TracedMessage[]): TracedMessage[] {
+function dropEmptyAssistantTail(messages: StoredMessage[]): StoredMessage[] {
   const last = messages[messages.length - 1];
   if (!last || last.role !== 'assistant') return messages;
   if (last.content.trim() === '' && !(last.agent && traceHasContent(last.agent))) return messages.slice(0, -1);
@@ -100,7 +122,7 @@ function dropEmptyAssistantTail(messages: TracedMessage[]): TracedMessage[] {
   return [...messages.slice(0, -1), { ...last, agent: settleTrace(last.agent) }];
 }
 
-function withLastAssistant(messages: TracedMessage[], update: (message: TracedMessage) => TracedMessage): TracedMessage[] {
+function withLastAssistant(messages: StoredMessage[], update: (message: StoredMessage) => StoredMessage): StoredMessage[] {
   const last = messages[messages.length - 1];
   if (!last || last.role !== 'assistant') return messages;
   return [...messages.slice(0, -1), update(last)];
@@ -163,6 +185,10 @@ export function reducer(state: AppState, action: Action): AppState {
       if (state.status !== 'generating' || action.requestId !== state.requestId) return state;
       return { ...state, messages: withLastAssistant(state.messages, (m) => ({ ...m, content: m.content + action.text })) };
 
+    case 'RAG_RETRIEVED':
+      if (state.status !== 'generating' || action.requestId !== state.requestId) return state;
+      return { ...state, messages: withLastAssistant(state.messages, (m) => ({ ...m, rag: action.retrieval })) };
+
     case 'AGENT_UPDATE':
       if (state.status !== 'generating' || action.requestId !== state.requestId) return state;
       return { ...state, messages: withLastAssistant(state.messages, (m) => ({ ...m, agent: action.trace })) };
@@ -214,6 +240,10 @@ export function reducer(state: AppState, action: Action): AppState {
       if (!canSelectSubject(state) || action.subject === state.subject) return state;
       return { ...state, subject: action.subject };
 
+    case 'SELECT_METHOD':
+      if (!canSelectMethod(state) || action.method === state.method) return state;
+      return { ...state, method: action.method };
+
     case 'SWITCH_MODE': {
       if (action.mode === state.mode) return state;
       const chatMessages = state.mode === 'chat' ? dropEmptyAssistantTail(state.messages) : state.chatMessages;
@@ -242,8 +272,15 @@ export const canStop = (state: AppState): boolean => state.status === 'generatin
 export const canClear = (state: AppState): boolean => state.status !== 'generating' && state.messages.length > 0;
 /** Like Reload, not while a reply is being generated. Agent mode has no subjects. */
 export const canSelectSubject = (state: AppState): boolean => state.mode === 'chat' && state.status !== 'generating';
-/** The subject the next load uses. */
-export const subjectToLoad = (state: AppState): SubjectId => (state.mode === 'chat' ? state.subject : 'none');
+/** The method switch is only shown in Chat mode with a subject. */
+export const showsMethods = (state: AppState): boolean => state.mode === 'chat' && state.subject !== 'none';
+export const canSelectMethod = (state: AppState): boolean => showsMethods(state) && canSelectSubject(state);
+/** The adapter the next load uses: that of the subject if the method uses LoRA. 'none' is the plain model. */
+export const subjectToLoad = (state: AppState): SubjectId =>
+  state.mode === 'chat' && usesLora(state.method) ? state.subject : 'none';
+/** The subject whose notes the next question is answered from; null for no retrieval. */
+export const subjectToRetrieve = (state: AppState): Subject | null =>
+  state.mode === 'chat' && state.subject !== 'none' && usesRag(state.method) ? state.subject : null;
 /**
  * Every load but the first runs in a new worker: a download in flight cannot be
  * cancelled, and after a failed load (or a failed WebGPU run) the ONNX Runtime inside
@@ -255,7 +292,10 @@ export const isBusy = (state: AppState): boolean => state.status === 'loading' |
 export function statusLabel(state: AppState): string {
   // While loading: the adapter on its way. Afterwards: the one the worker reported.
   const adapter = subjectById(state.status === 'loading' ? subjectToLoad(state) : state.loadedSubject);
-  const suffix = adapter ? ` · LoRA: ${adapter.label}` : '';
+  const notes = subjectById(subjectToRetrieve(state));
+  const method = methodLabel(adapter ? (notes ? 'rag_lora' : 'lora') : 'rag');
+  const subject = adapter ?? notes;
+  const suffix = subject ? ` · ${method}: ${subject.label}` : '';
   switch (state.status) {
     case 'idle':
       return 'Not loaded';

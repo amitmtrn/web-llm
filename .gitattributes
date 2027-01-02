@@ -1,0 +1,3 @@
+# Never convert line endings: the app checks the exact size of these files.
+public/rag/* -text
+*.f32 binary

@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vitest';
 import {
   adapterFileUrl,
   adapterForModel,
-  adapterSizeMB,
   AGENT_MODEL,
   AGENT_MODEL_REVISION,
   CHAT_MODEL,
@@ -173,9 +172,9 @@ describe('onnxFiles', () => {
 
 describe('subject LoRA adapters', () => {
   it('lists the two subjects with their Hebrew labels and sizes', () => {
-    expect(SUBJECT_ADAPTERS.map((a) => [a.id, a.label, a.sizeBytes, adapterSizeMB(a)])).toEqual([
-      ['civics', 'אזרחות', 14_894_464, 15],
-      ['water_cycle', 'מחזור המים', 14_894_464, 15],
+    expect(SUBJECT_ADAPTERS.map((a) => [a.id, a.label, a.sizeBytes])).toEqual([
+      ['civics', 'אזרחות', 14_894_464],
+      ['water_cycle', 'מחזור המים', 14_894_464],
     ]);
   });
 
