@@ -10,6 +10,8 @@ export default defineConfig({
   build: {
     // Old enough for every current Chrome, Firefox and Safari; nothing here needs newer.
     target: 'es2020',
+    // The app, and the static About page at /web-llm/about/.
+    rolldownOptions: { input: ['index.html', 'about/index.html'] },
   },
   test: {
     environment: 'node',

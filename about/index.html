@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0d1014" />
+    <meta name="description" content="How I built a small Hebrew language model that runs entirely in the browser: the architecture, the experiments, the results and the limitations." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- Static page: no scripts. Opening it must never download a model, study notes or voice files. -->
+    <link rel="stylesheet" href="/src/style.css" />
+    <link rel="stylesheet" href="/src/about.css" />
+    <title>About · Hebrew Gemma 3 1B</title>
+  </head>
+  <body>
+    <div class="about">
+      <header class="about-top">
+        <a class="badge nav-link" href="/web-llm/">← Back to the chat</a>
+        <a class="badge nav-link" href="https://github.com/amitmtrn/web-llm">Code on GitHub</a>
+      </header>
+
+      <main>
+        <h1>About this project</h1>
+
+        <section aria-labelledby="what">
+          <h2 id="what">What it is</h2>
+          <p>
+            This is a chat app for Hebrew, built around a small language model that runs entirely in your browser. There is
+            no server running the model and no API key. Your browser downloads the model once, caches it, and
+            generates every answer on your own device.
+          </p>
+          <p>
+            I'm Amit, and I wanted a Hebrew LLM that runs fully in the browser. This page covers how it works, what I tried
+            and where it falls short.
+          </p>
+        </section>
+
+        <section aria-labelledby="architecture">
+          <h2 id="architecture">How it works</h2>
+          <p>
+            The app is written in TypeScript and built with Vite. Transformers.js and ONNX Runtime Web run the models, which
+            are ONNX files hosted on Hugging Face. GitHub Actions builds the site and deploys it to GitHub Pages.
+          </p>
+
+          <figure class="diagram">
+            <div class="diagram-row">
+              <div class="node"><strong>GitHub Pages</strong><span>App code, study notes</span></div>
+              <div class="node"><strong>Hugging Face</strong><span>Models, adapters, voice</span></div>
+            </div>
+            <p class="arrow"><span aria-hidden="true">↓</span> downloaded when needed, then cached</p>
+            <div class="browser">
+              <p class="browser-title">Your browser</p>
+              <div class="node"><strong>Chat page</strong><span>Your messages and the answers</span></div>
+              <p class="arrow"><span aria-hidden="true">↕</span> questions in, text out</p>
+              <div class="node main-node">
+                <strong>Language model</strong>
+                <span>Transformers.js + ONNX Runtime Web</span>
+                <span>WebGPU, or WebAssembly on the CPU</span>
+              </div>
+              <p class="arrow"><span aria-hidden="true">↕</span> helpers, used only when needed</p>
+              <div class="diagram-row three">
+                <div class="node"><strong>Note search</strong><span>RAG, in Chat</span></div>
+                <div class="node"><strong>JavaScript sandbox</strong><span>In Agent (JS)</span></div>
+                <div class="node"><strong>Hebrew voice</strong><span>Reads answers aloud</span></div>
+              </div>
+            </div>
+            <figcaption>Files come from two hosts. All the computing happens in the browser.</figcaption>
+          </figure>
+
+          <p>
+            The app tries WebGPU first. If that is unavailable or fails, it falls back to WebAssembly on the CPU, with up to
+            eight threads. Those threads need special response headers that GitHub Pages can't send, so a service worker adds
+            them.
+          </p>
+          <p>
+            There are two modes, Chat and Agent (JS). Each has its own model of about 863 MB.
+          </p>
+        </section>
+
+        <section aria-labelledby="journey">
+          <h2 id="journey">The journey, and what I learned</h2>
+          <p>
+            The first version, on 30 December 2026, was a plain chat app running SmolLM2 and Qwen on a single CPU thread.
+            Then I started training my own models.
+          </p>
+
+          <h3>Gemma 3 270M</h3>
+          <p>
+            I fine-tuned Gemma 3 270M for Hebrew and made it the app's only model. At about 364 MB it was small enough to
+            serve straight from GitHub Pages, and it ran at roughly 7–13 tokens per second on a desktop CPU.
+          </p>
+          <p>
+            It wrote fluent Hebrew, but its facts were frequently wrong. The usual fixes for repetition had side effects too:
+            blocking repeated phrases sometimes caused misspellings, and a higher repetition penalty made it ramble. I moved
+            to the larger 1B model the next day.
+          </p>
+
+          <h3>Gemma 3 1B</h3>
+          <p>
+            I started from Google's <code>gemma-3-1b-it</code> and continued its pretraining on 150 million tokens: Hebrew
+            Wikipedia, Hebrew web text and some English. Then I trained it on 15,000 chat examples, mixed with more plain
+            Hebrew text. Perplexity on Hebrew text, where lower is better, fell
+            from 24.31 to 6.54.
+          </p>
+          <p>
+            To shrink it, I stored most layers in 4 bits and kept the embeddings and output head in 8 bits. The
+            <a href="https://huggingface.co/amit7000/hebrew-gemma-3-1b-onnx">result</a> is about 863 MB in ten chunks, hosted
+            on Hugging Face to keep the site itself small. But on one CPU thread it managed only 0.7 tokens per second in a
+            live check.
+          </p>
+
+          <h3>Making it faster</h3>
+          <p>
+            In a later live check, eight threads gave about 2.4–2.5 tokens per second, against
+            0.4 with one. I also learned that a failed WebGPU attempt leaves its worker unusable, so the app now starts a
+            fresh worker before falling back to the CPU.
+          </p>
+
+          <h3>A Hebrew voice</h3>
+          <p>
+            I actually added this right after the first app, before the 270M model. Hebrew is normally written without vowels,
+            so a model called ReNikud first works out the pronunciation. Piper then speaks it with a Hebrew voice called
+            “noa”, and espeak-ng handles words in Latin script. It all runs in the browser, and the roughly 98 MB download
+            starts only on the first click.
+          </p>
+
+          <h3>An agent with five tools</h3>
+          <p>
+            Next I trained a separate model to write a short reasoning step and then pick a tool: Wikipedia search, a
+            calculator, notes, fetching a web page, or the date and time. It learned from 4,200 agent examples plus general
+            chat and Hebrew text. On 120 held-out examples, choosing exactly the right tool with exactly the right arguments
+            went from 0% to 97%.
+          </p>
+
+          <h3>One tool: JavaScript</h3>
+          <p>
+            I then replaced all five tools with one that runs JavaScript in a sandbox with a five-second limit, and split the
+            app into its two modes. The repetition penalty I use in chat got in the way when the
+            agent had to copy a result exactly. It corrupted a reversed string in one answer, so the agent now runs without it.
+          </p>
+          <p>
+            The first version was also formulaic: only 1.93% of the reasoning texts in its training data were unique. It failed on dates relative to today, which it had never been trained on.
+          </p>
+          <p>
+            For version two I used 4,378 agent examples with varied reasoning (95.82% unique), follow-up questions, pushback
+            from the user, relative dates and recovery from JavaScript errors. The first training run damaged the model's
+            general Hebrew: perplexity rose from 6.13 to 8.67. A gentler run, with a lower learning rate, fewer epochs and
+            more Hebrew text, kept it at 6.25. That is
+            <a href="https://huggingface.co/amit7000/hebrew-gemma-3-1b-js-agent-onnx">the one I shipped</a>.
+          </p>
+
+          <h3>Small add-ons for school subjects</h3>
+          <p>
+            For Chat, I trained two
+            <a href="https://huggingface.co/amit7000/hebrew-gemma-3-1b-subject-loras">LoRA adapters</a>, small sets of extra
+            weights of about 15 MB each: high-school civics (<span lang="he" dir="rtl">אזרחות</span>) with 1,154 examples, and
+            the water cycle (<span lang="he" dir="rtl">מחזור המים</span>) with 1,074.
+          </p>
+          <p>
+            Transformers.js had no built-in LoRA support, so I made a second model graph that adds the adapter and reuses the
+            base files already in the cache. Perplexity improved on both subjects, from 4.68 to 3.64 for civics and from 5.51
+            to 3.79 for the water cycle. General Hebrew got slightly worse, from 6.54 to 7.26 and 7.17.
+          </p>
+
+          <h3>Looking it up or learning it?</h3>
+          <p>
+            The alternative was RAG: find relevant notes and put them in front of the model with the question. I built the
+            notes only from the training answers and combined Hebrew-aware keyword search with a small multilingual embedding
+            model. The top three notes go into the prompt.
+          </p>
+          <p>
+            I compared the setups on 30 held-out questions per subject. An LLM judge scored the answers against reference
+            answers without knowing which setup wrote them.
+          </p>
+
+          <div class="table-scroll" role="region" aria-labelledby="results-caption" tabindex="0">
+            <table>
+              <caption id="results-caption">Results over all 60 questions</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Setup</th>
+                  <th scope="col">Key facts recalled</th>
+                  <th scope="col">Factual correctness</th>
+                  <th scope="col">Answers with a hallucination</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">Base model</th><td>8%</td><td>11%</td><td>93% (56/60)</td></tr>
+                <tr><th scope="row">LoRA</th><td>40%</td><td>32%</td><td>80% (48/60)</td></tr>
+                <tr><th scope="row">RAG</th><td>47%</td><td>50%</td><td>25% (15/60)</td></tr>
+                <tr><th scope="row">RAG + LoRA</th><td>57%</td><td>52%</td><td>47% (28/60)</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <p>
+            RAG cut made-up claims the most. Adding LoRA recalled more facts, but also brought more hallucinations. On civics, LoRA alone recalled slightly more than RAG (47% against 43%). With only 60 questions, small gaps are uncertain.
+          </p>
+          <p>
+            RAG also costs time, because the model has to read the notes first. In a CPU test, the first token took about 3.5
+            seconds instead of 0.2.
+          </p>
+
+          <h3>Where it is now</h3>
+          <p>
+            When you pick a subject in Chat, you can switch between LoRA, RAG and RAG + LoRA. RAG is the default, and
+            <span lang="he" dir="rtl">ללא נושא</span> (“no subject”) gives you the plain model. The first use of RAG downloads
+            about 138 MB. The notes it found appear in a collapsible section under the answer.
+          </p>
+        </section>
+
+        <section aria-labelledby="limits">
+          <h2 id="limits">Honest limitations</h2>
+          <ul>
+            <li><strong>It gets facts wrong.</strong> It can also repeat itself, and neither LoRA nor RAG fully fixes its mistakes.</li>
+            <li><strong>It is heavy.</strong> Each mode is a download of about 863 MB and needs a few GB of memory. Low-memory phones may fail to load it.</li>
+            <li><strong>It is slow on a CPU,</strong> and slower as a conversation grows, because the history is read again each time.</li>
+            <li><strong>WebGPU is unverified.</strong> I haven't confirmed it on real hardware yet.</li>
+            <li><strong>The voice makes mistakes.</strong> It mispronounces some names and ambiguous words.</li>
+            <li><strong>Note search can misjudge.</strong> When the notes don't seem to cover a question, the model is told, but it doesn't always tell you. Short follow-ups can be flagged by mistake.</li>
+            <li><strong>My tests are small,</strong> and mostly generated in a similar way to the training data.</li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="next">
+          <h2 id="next">Possible next steps</h2>
+          <ul>
+            <li>A public benchmark against a frontier model such as ChatGPT.</li>
+            <li>Testing WebGPU on real hardware.</li>
+            <li>Better note search for short follow-up questions.</li>
+            <li>More subjects.</li>
+          </ul>
+        </section>
+      </main>
+
+      <footer class="about-foot">
+        <a href="/web-llm/">Try the chat</a>
+        <a href="https://github.com/amitmtrn/web-llm">Read the code</a>
+      </footer>
+    </div>
+  </body>
+</html>

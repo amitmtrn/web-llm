@@ -23,6 +23,8 @@
             <button class="mode-btn" data-mode="chat" role="tab" aria-selected="true" aria-pressed="true">Chat</button>
             <button class="mode-btn" data-mode="agent" role="tab" aria-selected="false" aria-pressed="false">Agent (JS)</button>
           </div>
+          <!-- A new tab, because leaving this page drops the loaded model and the conversation. -->
+          <a class="badge nav-link" href="/web-llm/about/" target="_blank" rel="noopener" title="About this project (opens in a new tab)">About</a>
           <span id="status" class="badge status" data-status="idle" role="status" aria-live="polite">Not loaded</span>
           <span id="runtime" class="badge" title="Picked when the model loads: WebGPU if this browser has a usable GPU adapter, otherwise WebAssembly on the CPU (multi-threaded when the page is cross-origin isolated).">WebGPU / WASM · 4-bit/8-bit</span>
         </div>

@@ -354,6 +354,7 @@ npm run preview  # serve the production build at http://localhost:4173/web-llm/
 
 ```
 index.html            page shell
+about/index.html      static About page at /web-llm/about/ (no scripts; styles in src/about.css)
 src/main.ts           UI: DOM, events, rendering, worker wiring
 src/worker.ts         Web Worker: Transformers.js pipeline (WebGPU or WASM), streaming, stop
 src/protocol.ts       typed UI ⇄ worker messages
