@@ -24,15 +24,16 @@ import ortGpuWasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?
 import ortMjsUrl from 'onnxruntime-web/ort-wasm-simd-threaded.mjs?url';
 import ortWasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
 
+import { fetchAdapter, modelFileOptions } from './adapter';
 import { extractGeneratedText } from './chat';
 import { generationConfig } from './generation';
-import { modelById, type ModelInfo } from './models';
+import { adapterForModel, LORA_MODEL_FILE, modelById, onnxFiles, type ModelInfo } from './models';
+import type { FileProgressEvent } from './progress';
 import type { UiToWorker, WorkerToUi } from './protocol';
 import {
   attemptLoad,
   backendOrder,
   detectWebGpu,
-  DTYPE,
   wasmThreadCount,
   type Backend,
   type BackendInfo,
@@ -53,7 +54,8 @@ const post = (message: WorkerToUi): void => ctx.postMessage(message);
 
 // The model is downloaded from the Hugging Face Hub:
 // https://huggingface.co/<model id>/resolve/<model revision>/…
-// (the revision is 'main' for the chat model and a pinned commit for the JS agent model).
+// (the revision is a pinned commit for both models). Subject LoRA adapters have their own
+// repository and cache: see adapter.ts.
 // Local lookups are off, so nothing is ever requested from this site's own /models/ path.
 // Transformers.js reads each file's size with a 1-byte Range request (for the progress
 // totals), downloads it once, and stores it in the browser Cache API, so later visits
@@ -155,12 +157,18 @@ function makeInterruptible(pipe: TextGenerationPipeline): void {
   };
 }
 
-function createPipeline(model: ModelInfo, loadId: number, device: Backend): Promise<TextGenerationPipeline> {
+/** `adapterBytes`: the subject LoRA to load with the model, or null for the plain model. */
+function createPipeline(
+  model: ModelInfo,
+  loadId: number,
+  device: Backend,
+  adapterBytes: Uint8Array | null,
+): Promise<TextGenerationPipeline> {
   return pipeline('text-generation', model.id, {
     // Part of every file URL, and so of the Cache API key: a new revision is never served from an old one's cache.
     revision: model.revision,
     device,
-    dtype: DTYPE,
+    ...modelFileOptions(model, adapterBytes),
     progress_callback: (info: ProgressInfo) => {
       if (
         info.status === 'initiate' ||
@@ -186,8 +194,13 @@ function createPipeline(model: ModelInfo, loadId: number, device: Backend): Prom
  * one token is generated before the backend counts as working; that also compiles the
  * shaders ahead of the first real reply. Disposes the pipeline if anything fails.
  */
-async function createGenerator(model: ModelInfo, loadId: number, device: Backend): Promise<TextGenerationPipeline> {
-  const pipe = await createPipeline(model, loadId, device);
+async function createGenerator(
+  model: ModelInfo,
+  loadId: number,
+  device: Backend,
+  adapterBytes: Uint8Array | null,
+): Promise<TextGenerationPipeline> {
+  const pipe = await createPipeline(model, loadId, device, adapterBytes);
   if (device === 'webgpu') {
     try {
       await pipe('שלום', { max_new_tokens: 1, do_sample: false });
@@ -201,6 +214,7 @@ async function createGenerator(model: ModelInfo, loadId: number, device: Backend
 
 async function handleLoad(message: Extract<UiToWorker, { type: 'load' }>): Promise<void> {
   const { loadId, modelId, forceWasm } = message;
+  // First of all: the old and the new session do not fit in the 4 GB WASM heap together.
   await disposeGenerator();
 
   const model = modelById(modelId);
@@ -211,6 +225,18 @@ async function handleLoad(message: Extract<UiToWorker, { type: 'load' }>): Promi
 
   if (loadId !== latestLoadId) return; // superseded by a newer load
   try {
+    const adapter = adapterForModel(modelId, message.subject);
+    let adapterBytes: Uint8Array | null = null;
+    if (adapter) {
+      const report = (event: FileProgressEvent): void => post({ type: 'progress', loadId, ...event });
+      // Announce the model files that follow, so the load does not look finished after the adapter.
+      const chunks = onnxFiles('model_q4.onnx', model).slice(1);
+      for (const file of [`${LORA_MODEL_FILE}.onnx`, ...chunks]) report({ file: `onnx/${file}`, status: 'initiate' });
+      // Outside attemptLoad(): a failed download must not count as a WebGPU failure.
+      adapterBytes = await fetchAdapter(adapter, report);
+      if (loadId !== latestLoadId) return;
+    }
+
     const support = await webGpu();
     if (support.available && !support.shaderF16) {
       // Fine for this model: its activations are fp32 (only fp16 models need shader-f16).
@@ -218,7 +244,7 @@ async function handleLoad(message: Extract<UiToWorker, { type: 'load' }>): Promi
     }
     const order = backendOrder(support.available, forceWasm === true);
     configureRuntime(order[0]!);
-    const result = await attemptLoad(order, (device) => createGenerator(model, loadId, device));
+    const result = await attemptLoad(order, (device) => createGenerator(model, loadId, device, adapterBytes));
     if (result.kind === 'fallback') {
       // Not retried here: after a failed WebGPU attempt onnxruntime-web stays broken in
       // this worker (even reading the cached model fails). The UI starts a new worker.
@@ -240,7 +266,7 @@ async function handleLoad(message: Extract<UiToWorker, { type: 'load' }>): Promi
       threads: onnxWasm?.numThreads ?? WASM_THREADS,
       ...(fallbackReason !== undefined ? { fallbackReason } : {}),
     };
-    post({ type: 'ready', loadId, modelId, backend });
+    post({ type: 'ready', loadId, modelId, subject: adapter?.id ?? 'none', backend });
   } catch (error) {
     console.warn(`[worker] loading ${modelId} failed`, error);
     post({ type: 'error', phase: 'load', loadId, message: errorMessage(error) });

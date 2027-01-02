@@ -112,6 +112,39 @@ describe('overallProgress', () => {
   });
 });
 
+describe('overallProgress with an expected total', () => {
+  const adapterDone: FileProgressEvent[] = [
+    { file: 'chunk', status: 'initiate' },
+    { file: 'lora', status: 'progress', loaded: 15, total: 15 },
+    { file: 'lora', status: 'done' },
+  ];
+
+  it('does not jump to 100% when the adapter is there and the base files have no size yet', () => {
+    expect(overallProgress(run(adapterDone)).percent).toBe(100);
+    expect(overallProgress(run(adapterDone), 150)).toMatchObject({ loaded: 15, total: 150, percent: 10 });
+  });
+
+  it('never goes down, above 100 or to NaN, also when the estimate is a bit off', () => {
+    for (const expected of [0.5, 100, 114, 116, 150]) {
+      let previous = 0;
+      const events: FileProgressEvent[] = [
+        ...adapterDone,
+        { file: 'chunk', status: 'progress', loaded: 50, total: 100 },
+        { file: 'chunk', status: 'progress', loaded: 100, total: 100 },
+        { file: 'chunk', status: 'done' },
+      ];
+      for (let i = 1; i <= events.length; i++) {
+        const { percent } = overallProgress(run(events.slice(0, i)), expected);
+        expect(Number.isFinite(percent)).toBe(true);
+        expect(percent).toBeLessThanOrEqual(100);
+        if (expected >= 100) expect(percent).toBeGreaterThanOrEqual(previous);
+        previous = percent;
+      }
+      expect(previous).toBe(100);
+    }
+  });
+});
+
 describe('filePercent', () => {
   it('computes a per-file percentage', () => {
     expect(filePercent({ file: 'a', loaded: 1, total: 4, done: false })).toBe(25);

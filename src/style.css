@@ -163,6 +163,42 @@ body {
   gap: 10px;
 }
 
+.subject-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.subjects {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+
+.subject-btn {
+  padding: 4px 12px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.subject-btn[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.subject-btn:focus-visible {
+  outline-offset: -2px;
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -300,6 +336,7 @@ summary:focus-visible {
 }
 
 .banner[hidden],
+.subject-row[hidden],
 .field[hidden],
 .progress[hidden],
 .btn[hidden] {

@@ -37,6 +37,12 @@
           <button id="load" type="button" class="btn primary" disabled>Load model</button>
         </div>
 
+        <!-- The buttons are made from SUBJECT_ADAPTERS in src/main.ts. -->
+        <div id="subject-row" class="subject-row" lang="he" dir="rtl">
+          <span id="subject-label" class="field-label">נושא (LoRA):</span>
+          <div id="subjects" class="subjects" role="group" aria-labelledby="subject-label"></div>
+        </div>
+
         <details class="settings">
           <summary>Settings</summary>
           <div class="settings-body">
@@ -89,6 +95,7 @@
         <p class="cache-note">
           The model files are downloaded once from the Hugging Face Hub and cached by your browser (Cache API), so later
           visits load from disk. Chat mode uses the plain chat model; Agent (JS) mode uses the JS-agent model (each ~863 MB).
+          A subject (נושא) adds a small LoRA adapter (~15 MB) on top of the chat model.
           Inference runs on your GPU when the browser supports WebGPU, otherwise on your CPU (WebAssembly, on several
           threads); the badge above shows which. The very first visit reloads the page once to switch multi-threading on. The model itself never sends what you type anywhere.
           In Agent (JS) mode the model can run JavaScript in a sandboxed worker for exact calculations and data processing.

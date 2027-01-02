@@ -14,9 +14,20 @@ import {
 } from './agent/trace';
 import { buildChatMessages, DEFAULT_SYSTEM_PROMPT, type ChatMessage } from './chat';
 import { agentGenerationOptions, GENERATION_DEFAULTS, MAX_NEW_TOKENS_RANGE, TEMPERATURE_RANGE } from './generation';
-import { CHAT_MODEL, modelDescription, modelForMode, modelRepoUrl, type AppMode } from './models';
+import {
+  adapterSizeMB,
+  CHAT_MODEL,
+  modelDescription,
+  modelForMode,
+  modelRepoUrl,
+  NO_SUBJECT_LABEL,
+  SUBJECT_ADAPTERS,
+  subjectById,
+  type AppMode,
+  type SubjectId,
+} from './models';
 import { filePercent, formatBytes, overallProgress } from './progress';
-import type { GenerationOptions, UiToWorker, WorkerToUi } from './protocol';
+import { loadMessage, type GenerationOptions, type UiToWorker, type WorkerToUi } from './protocol';
 import { ensureCrossOriginIsolation } from './coi';
 import {
   backendTooltip,
@@ -28,12 +39,14 @@ import {
 } from './runtime';
 import {
   canClear,
+  canSelectSubject,
   canSend,
   canStop,
   initialState,
   needsFreshWorker,
   reducer,
   statusLabel,
+  subjectToLoad,
   type Action,
   type AppState,
 } from './state';
@@ -53,6 +66,8 @@ const dom = {
   status: el<HTMLSpanElement>('status'),
   runtime: el<HTMLSpanElement>('runtime'),
   model: el<HTMLDivElement>('model'),
+  subjectRow: el<HTMLDivElement>('subject-row'),
+  subjects: el<HTMLDivElement>('subjects'),
   load: el<HTMLButtonElement>('load'),
   systemPrompt: el<HTMLTextAreaElement>('system-prompt'),
   temperature: el<HTMLInputElement>('temperature'),
@@ -114,6 +129,7 @@ const KEY_SYSTEM_PROMPT = `${CHAT_MODEL.id}:systemPrompt`;
 const KEY_TEMPERATURE = `${CHAT_MODEL.id}:temperature`;
 const KEY_MAX_TOKENS = `${CHAT_MODEL.id}:maxTokens`;
 const KEY_MODE = 'mode';
+const KEY_SUBJECT = `${CHAT_MODEL.id}:subject`;
 
 const readTemperature = (raw: string): number =>
   clampNumber(raw, TEMPERATURE_RANGE.min, TEMPERATURE_RANGE.max, GENERATION_DEFAULTS.temperature);
@@ -129,6 +145,8 @@ dom.maxTokens.addEventListener('change', () => saveSetting(KEY_MAX_TOKENS, dom.m
 
 // Load saved mode
 const savedMode = (loadSetting(KEY_MODE) === 'agent' ? 'agent' : 'chat') as AppMode;
+// An unknown value (say, a subject that was removed) means none.
+const savedSubject: SubjectId = subjectById(loadSetting(KEY_SUBJECT))?.id ?? 'none';
 
 function generationOptions(): GenerationOptions {
   return {
@@ -141,7 +159,7 @@ function generationOptions(): GenerationOptions {
 // State
 // ---------------------------------------------------------------------------
 
-let state: AppState = initialState(savedMode);
+let state: AppState = initialState(savedMode, savedSubject);
 let renderQueued = false;
 
 function scheduleRender(): void {
@@ -248,12 +266,12 @@ function stopGenerating(): void {
 }
 
 function sendLoad(): void {
-  send({
-    type: 'load',
-    loadId: state.loadId,
-    modelId: state.modelId,
-    ...loadBackendRequest(forceWasmFromSearch(location.search), state.webGpuFailure),
-  });
+  send(
+    loadMessage(
+      { loadId: state.loadId, modelId: state.modelId, subject: subjectToLoad(state) },
+      loadBackendRequest(forceWasmFromSearch(location.search), state.webGpuFailure),
+    ),
+  );
 }
 
 function send(message: UiToWorker): void {
@@ -269,7 +287,7 @@ function handleWorkerMessage(message: WorkerToUi): void {
     }
     case 'ready':
       if (message.loadId === state.loadId) setBackend(message.backend);
-      dispatch({ type: 'LOAD_READY', loadId: message.loadId });
+      dispatch({ type: 'LOAD_READY', loadId: message.loadId, subject: message.subject });
       break;
     case 'fallback':
       if (message.loadId !== state.loadId || state.status !== 'loading') break;
@@ -334,6 +352,15 @@ function switchMode(newMode: AppMode): void {
   saveSetting(KEY_MODE, newMode);
   dispatch({ type: 'SWITCH_MODE', mode: newMode, modelId: modelForMode(newMode).id });
   startLoad(true);
+}
+
+/** Loads the model again with this subject's adapter; the base model comes from the browser cache. */
+function selectSubject(subject: SubjectId): void {
+  const before = state;
+  dispatch({ type: 'SELECT_SUBJECT', subject });
+  if (state === before) return;
+  saveSetting(KEY_SUBJECT, subject);
+  startLoad();
 }
 
 function submit(): void {
@@ -454,6 +481,25 @@ for (const btn of modeButtons) {
   });
 }
 
+const subjectButtons = [{ id: 'none' as SubjectId, label: NO_SUBJECT_LABEL, size: '' }]
+  .concat(SUBJECT_ADAPTERS.map((a) => ({ id: a.id, label: a.label, size: `+${adapterSizeMB(a)} MB` })))
+  .map(({ id, label, size }) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'subject-btn';
+    button.dataset.subject = id;
+    button.textContent = label;
+    if (size) {
+      const small = document.createElement('small');
+      small.dir = 'ltr';
+      small.textContent = size;
+      button.append(' ', small);
+    }
+    button.addEventListener('click', () => selectSubject(id));
+    return button;
+  });
+dom.subjects.append(...subjectButtons);
+
 let stickToBottom = true;
 dom.messages.addEventListener('scroll', () => {
   const { scrollTop, scrollHeight, clientHeight } = dom.messages;
@@ -486,7 +532,9 @@ function renderProgress(): void {
   dom.progress.hidden = !show;
   if (!show) return;
 
-  const overall = overallProgress(state.progress);
+  const adapter = subjectById(subjectToLoad(state));
+  const expected = adapter ? modelForMode(state.mode).sizeMB * 1e6 + adapter.sizeBytes : 0;
+  const overall = overallProgress(state.progress, expected);
   const allDownloaded = overall.fileCount > 0 && overall.filesDone === overall.fileCount;
   dom.progressLabel.textContent =
     overall.fileCount === 0
@@ -788,6 +836,14 @@ function renderModeSwitch(): void {
   }
 }
 
+function renderSubjects(): void {
+  dom.subjectRow.hidden = state.mode !== 'chat';
+  for (const btn of subjectButtons) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.subject === state.subject));
+    btn.disabled = !canSelectSubject(state);
+  }
+}
+
 function render(): void {
   renderStatus();
   renderLoadButton();
@@ -796,6 +852,7 @@ function render(): void {
   renderMessages();
   renderComposer();
   renderModeSwitch();
+  renderSubjects();
   // Update model display for current mode
   const currentModel = modelForMode(state.mode);
   dom.model.textContent = modelDescription(currentModel);

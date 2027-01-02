@@ -3,6 +3,7 @@ import type { AgentStep } from '../src/agent/loop';
 import { EMPTY_TRACE, type AgentTrace } from '../src/agent/trace';
 import {
   canClear,
+  canSelectSubject,
   canSend,
   canStop,
   initialState,
@@ -10,6 +11,7 @@ import {
   needsFreshWorker,
   reducer,
   statusLabel,
+  subjectToLoad,
   type Action,
   type AppState,
 } from '../src/state';
@@ -514,5 +516,70 @@ describe('mode switching', () => {
   it('is a no-op when switching to the same mode', () => {
     const state = initialState();
     expect(reducer(state, { type: 'SWITCH_MODE', mode: 'chat', modelId: CHAT_MODEL_ID })).toBe(state);
+  });
+});
+
+describe('subject (LoRA) selection', () => {
+  const pick = (from: AppState, subject: 'none' | 'civics' | 'water_cycle'): AppState =>
+    reducer(from, { type: 'SELECT_SUBJECT', subject });
+
+  it('starts without a subject, or with the saved one', () => {
+    expect(initialState()).toMatchObject({ subject: 'none', loadedSubject: null });
+    expect(initialState('chat', 'civics').subject).toBe('civics');
+  });
+
+  it('shows the adapter being loaded, then the one that is active', () => {
+    const picked = pick(ready(), 'civics');
+    expect(subjectToLoad(picked)).toBe('civics');
+    expect(statusLabel(picked)).toBe('Ready'); // the plain model is still the loaded one
+    const load = reducer(picked, { type: 'LOAD_START', modelId: CHAT_MODEL_ID });
+    expect(load.loadedSubject).toBeNull();
+    expect(statusLabel(load)).toBe('Loading model… · LoRA: אזרחות');
+    const done = reducer(load, { type: 'LOAD_READY', loadId: 2, subject: 'civics' });
+    expect(done.loadedSubject).toBe('civics');
+    expect(statusLabel(done)).toBe('Ready · LoRA: אזרחות');
+  });
+
+  it('switching subjects supersedes a load in flight and keeps the conversation', () => {
+    const chatted = run([{ type: 'GENERATE_DONE', requestId: 2, text: 'hi', stats }], generating());
+    const first = reducer(pick(chatted, 'civics'), { type: 'LOAD_START', modelId: CHAT_MODEL_ID });
+    const second = reducer(pick(first, 'water_cycle'), { type: 'LOAD_START', modelId: CHAT_MODEL_ID });
+    expect(reducer(second, { type: 'LOAD_READY', loadId: 2, subject: 'civics' })).toBe(second);
+    const done = reducer(second, { type: 'LOAD_READY', loadId: 3, subject: 'water_cycle' });
+    expect(done).toMatchObject({ status: 'ready', loadedSubject: 'water_cycle' });
+    expect(done.messages).toHaveLength(2);
+  });
+
+  it('going back to none loads the plain model', () => {
+    const state = reducer(pick(initialState('chat', 'civics'), 'none'), { type: 'LOAD_START', modelId: CHAT_MODEL_ID });
+    expect(subjectToLoad(state)).toBe('none');
+    expect(statusLabel(state)).toBe('Loading model…');
+  });
+
+  it('is ignored for the same subject, while generating and in agent mode', () => {
+    for (const [state, subject] of [
+      [ready(), 'none'],
+      [generating(), 'civics'],
+      [initialState('agent'), 'civics'],
+    ] as const) {
+      expect(pick(state, subject)).toBe(state);
+    }
+    expect(canSelectSubject(ready())).toBe(true);
+    expect(canSelectSubject(generating())).toBe(false);
+  });
+
+  it('agent mode never loads an adapter; the choice is back in chat mode', () => {
+    const agent = reducer(initialState('chat', 'civics'), { type: 'SWITCH_MODE', mode: 'agent', modelId: AGENT_MODEL_ID });
+    expect(subjectToLoad(agent)).toBe('none');
+    const load = reducer(agent, { type: 'LOAD_START', modelId: AGENT_MODEL_ID });
+    expect(statusLabel(load)).toBe('Loading model…');
+    const chat = reducer(load, { type: 'SWITCH_MODE', mode: 'chat', modelId: CHAT_MODEL_ID });
+    expect(subjectToLoad(chat)).toBe('civics');
+  });
+
+  it('a WebGPU fallback keeps the subject for the restarted load', () => {
+    const load = reducer(initialState('chat', 'civics'), { type: 'LOAD_START', modelId: CHAT_MODEL_ID });
+    const fallback = reducer(load, { type: 'LOAD_FALLBACK', loadId: 1, reason: 'x' });
+    expect(subjectToLoad(fallback)).toBe('civics');
   });
 });

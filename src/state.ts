@@ -1,8 +1,7 @@
 /** Pure app-state reducer. No DOM or transformers imports. */
 import { EMPTY_TRACE, settleTrace, traceHasContent, type AgentTrace, type TracedMessage } from './agent/trace';
 import { applyProgress, EMPTY_PROGRESS, type FileProgressEvent, type ProgressState } from './progress';
-import type { AppMode } from './models';
-import { modelForMode } from './models';
+import { modelForMode, subjectById, type AppMode, type SubjectId } from './models';
 
 export type { AppMode } from './models';
 
@@ -20,6 +19,10 @@ export interface AppState {
   modelId: string;
   /** The current mode (chat or agent). */
   mode: AppMode;
+  /** The subject (LoRA adapter) picked for Chat mode. Kept, but not used, in Agent mode. */
+  subject: SubjectId;
+  /** The subject the loaded model really has; null while no model is loaded. */
+  loadedSubject: SubjectId | null;
   /** Assistant replies made in Agent Mode also carry their trace (thoughts, tool calls). */
   messages: TracedMessage[];
   /** Saved messages for chat mode (when switching to agent). */
@@ -44,7 +47,7 @@ export interface AppState {
 export type Action =
   | { type: 'LOAD_START'; modelId: string }
   | { type: 'LOAD_PROGRESS'; loadId: number; event: FileProgressEvent }
-  | { type: 'LOAD_READY'; loadId: number }
+  | { type: 'LOAD_READY'; loadId: number; subject?: SubjectId }
   /** WebGPU failed for this load; the same load restarts on WASM in a fresh worker. */
   | { type: 'LOAD_FALLBACK'; loadId: number; reason: string }
   | { type: 'LOAD_ERROR'; loadId: number; message: string }
@@ -62,12 +65,16 @@ export type Action =
   | { type: 'GENERATE_ERROR'; requestId: number; message: string; onWebGpu?: boolean }
   | { type: 'CLEAR' }
   | { type: 'DISMISS_ERROR' }
+  /** Chat mode only; the caller starts the load that applies it. */
+  | { type: 'SELECT_SUBJECT'; subject: SubjectId }
   | { type: 'SWITCH_MODE'; mode: AppMode; modelId: string };
 
-export function initialState(mode: AppMode = 'chat'): AppState {
+export function initialState(mode: AppMode = 'chat', subject: SubjectId = 'none'): AppState {
   return {
     status: 'idle',
     mode,
+    subject,
+    loadedSubject: null,
     modelId: modelForMode(mode).id,
     messages: [],
     chatMessages: [],
@@ -107,6 +114,7 @@ export function reducer(state: AppState, action: Action): AppState {
         ...state,
         status: 'loading',
         modelId: action.modelId,
+        loadedSubject: null,
         messages: dropEmptyAssistantTail(state.messages),
         progress: EMPTY_PROGRESS,
         error: null,
@@ -122,7 +130,7 @@ export function reducer(state: AppState, action: Action): AppState {
 
     case 'LOAD_READY':
       if (state.status !== 'loading' || action.loadId !== state.loadId) return state;
-      return { ...state, status: 'ready', error: null };
+      return { ...state, status: 'ready', error: null, loadedSubject: action.subject ?? 'none' };
 
     case 'LOAD_FALLBACK':
       // Still the same load (same id, still 'loading', no error shown): only the
@@ -202,6 +210,10 @@ export function reducer(state: AppState, action: Action): AppState {
       if (state.status === 'error') return state;
       return { ...state, error: null };
 
+    case 'SELECT_SUBJECT':
+      if (!canSelectSubject(state) || action.subject === state.subject) return state;
+      return { ...state, subject: action.subject };
+
     case 'SWITCH_MODE': {
       if (action.mode === state.mode) return state;
       const chatMessages = state.mode === 'chat' ? dropEmptyAssistantTail(state.messages) : state.chatMessages;
@@ -210,6 +222,7 @@ export function reducer(state: AppState, action: Action): AppState {
       return {
         ...state,
         mode: action.mode,
+        loadedSubject: null,
         modelId: action.modelId,
         messages: [...newMessages],
         chatMessages: [...chatMessages],
@@ -227,6 +240,10 @@ export function reducer(state: AppState, action: Action): AppState {
 export const canSend = (state: AppState): boolean => state.status === 'ready';
 export const canStop = (state: AppState): boolean => state.status === 'generating';
 export const canClear = (state: AppState): boolean => state.status !== 'generating' && state.messages.length > 0;
+/** Like Reload, not while a reply is being generated. Agent mode has no subjects. */
+export const canSelectSubject = (state: AppState): boolean => state.mode === 'chat' && state.status !== 'generating';
+/** The subject the next load uses. */
+export const subjectToLoad = (state: AppState): SubjectId => (state.mode === 'chat' ? state.subject : 'none');
 /**
  * Every load but the first runs in a new worker: a download in flight cannot be
  * cancelled, and after a failed load (or a failed WebGPU run) the ONNX Runtime inside
@@ -236,15 +253,18 @@ export const needsFreshWorker = (state: AppState): boolean => state.status !== '
 export const isBusy = (state: AppState): boolean => state.status === 'loading' || state.status === 'generating';
 
 export function statusLabel(state: AppState): string {
+  // While loading: the adapter on its way. Afterwards: the one the worker reported.
+  const adapter = subjectById(state.status === 'loading' ? subjectToLoad(state) : state.loadedSubject);
+  const suffix = adapter ? ` · LoRA: ${adapter.label}` : '';
   switch (state.status) {
     case 'idle':
       return 'Not loaded';
     case 'loading':
-      return 'Loading model…';
+      return `Loading model…${suffix}`;
     case 'ready':
-      return 'Ready';
+      return `Ready${suffix}`;
     case 'generating':
-      return 'Generating…';
+      return `Generating…${suffix}`;
     case 'error':
       return 'Error';
   }

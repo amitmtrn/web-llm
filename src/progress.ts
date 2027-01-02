@@ -61,7 +61,12 @@ export interface OverallProgress {
   fileCount: number;
 }
 
-export function overallProgress(state: ProgressState): OverallProgress {
+/**
+ * `expectedTotal`: how many bytes the whole load is known to have. A file's size is only
+ * known once it starts, so without this the bar would reach 100% after the first file (the
+ * LoRA adapter) and fall back when the next ones start. Ignored once every file is done.
+ */
+export function overallProgress(state: ProgressState, expectedTotal = 0): OverallProgress {
   let loaded = 0;
   let total = 0;
   let filesDone = 0;
@@ -71,6 +76,7 @@ export function overallProgress(state: ProgressState): OverallProgress {
     if (f.done) filesDone++;
   }
   const fileCount = state.files.length;
+  if (filesDone < fileCount) total = Math.max(total, expectedTotal);
   let percent = 0;
   if (total > 0) percent = Math.min(100, (loaded / total) * 100);
   else if (fileCount > 0 && filesDone === fileCount) percent = 100;

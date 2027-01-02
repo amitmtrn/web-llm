@@ -19,9 +19,9 @@ Both are Amit's fine-tunes of Gemma 3 1B for Hebrew chat, exported to ONNX for T
 is committed to this repository. Each model is a small graph file, `onnx/model_q4.onnx`, plus ten external-data
 chunks; Transformers.js fetches and joins them. Switching modes downloads a different model.
 
-The chat model is loaded from `main`. The agent model (v2) is pinned to commit
-`ed46a787075e3777b461eac8294cd9f608d10e26` (`AGENT_MODEL_REVISION` in `src/models.ts`), so its file URLs, and with
-them the browser cache keys, differ from the earlier version's. To ship a new agent model, change that commit.
+Both models are pinned to a commit (`CHAT_MODEL_REVISION` and `AGENT_MODEL_REVISION` in `src/models.ts`), which is
+part of their file URLs and so of the browser cache keys. To ship a new model, change its commit; browsers then
+download it again.
 
 **Gemma license.** Both models are Gemma derivatives; using them is subject to the
 [Gemma Terms of Use](https://ai.google.dev/gemma/terms).
@@ -51,6 +51,21 @@ repeat. It is therefore disabled: when it is 0, `generationConfig()` leaves the 
 **Chat** in the header switch loads `amit7000/hebrew-gemma-3-1b-onnx`. Each reply is one generation, streamed
 straight into the bubble. No agent loop, no tools. An optional system prompt from **Settings** is prepended as
 a system message.
+
+### Subjects (LoRA)
+
+The **נושא (LoRA)** selector adds a small subject adapter (~15 MB) on top of the chat model: **אזרחות** (civics) or
+**מחזור המים** (water cycle), from
+[`amit7000/hebrew-gemma-3-1b-subject-loras`](https://huggingface.co/amit7000/hebrew-gemma-3-1b-subject-loras).
+**ללא נושא** is the plain chat model, loaded exactly as without this feature.
+
+- Picking a subject loads the model again in a new worker, with `onnx/model_q4_lora.onnx`: a second graph that reads
+  the *same* ten base chunks plus one external-data file, `model_q4.onnx_lora`, which is the adapter. The chunks come
+  from the cache Transformers.js already filled, so only the graph (0.75 MB) and the adapter are downloaded.
+- Adapters are kept in their own cache (`web-llm-lora-adapters-v1`) and checked for their exact size (`src/adapter.ts`).
+- The conversation is kept; the status badge shows the active adapter (`Ready · LoRA: אזרחות`).
+- To add a subject: upload its `lora.bin`, update `LORA_REVISION`, and extend `SubjectId` and `SUBJECT_ADAPTERS` in
+  `src/models.ts`.
 
 ## Agent (JS) mode
 
@@ -280,7 +295,7 @@ sentence starts, and longer on phones.
 - After the download, the model still has to be initialized from the browser cache on every load.
 - You need enough free memory: ~863 MB of files plus working memory, so expect a few GB for the tab.
   Low-memory phones may fail to load it.
-- Settings (mode, system prompt, temperature, max new tokens, read-aloud voice) are remembered in `localStorage`.
+- Settings (mode, subject, system prompt, temperature, max new tokens, read-aloud voice) are remembered in `localStorage`.
 
 ## Run locally
 
@@ -306,7 +321,8 @@ src/state.ts          app state reducer (idle / loading / ready / generating / e
 src/progress.ts       download progress aggregation across files
 src/runtime.ts        backend selection: WebGPU detection, fallback to WASM, WASM thread count, badge text
 src/coi.ts            cross-origin isolation: service worker registration and the reload-once guard
-src/models.ts         the two models (Hub repo id, label, size, chunks) and their Hugging Face URLs
+src/models.ts         the two models and the subject adapters (Hub repo id, label, size, chunks) and their URLs
+src/adapter.ts        subject LoRA adapters: download, cache, and the pipeline options that load one
 src/generation.ts     generation defaults and the arguments passed to the pipeline
 src/agent/format.ts   Agent (JS) mode: the system prompt, parsing <think> / <tool_call>, formatting <tool_response>
 src/agent/loop.ts     Agent (JS) mode: the generate -> tool -> generate loop (runAgentTurn)

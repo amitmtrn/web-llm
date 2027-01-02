@@ -3,11 +3,18 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 import {
+  adapterFileUrl,
+  adapterForModel,
+  adapterSizeMB,
   AGENT_MODEL,
   AGENT_MODEL_REVISION,
   CHAT_MODEL,
+  LORA_EXTERNAL_DATA_NAME,
+  LORA_MODEL_FILE,
+  LORA_REPO_ID,
+  LORA_REVISION,
+  loraExternalDataEntries,
   MODEL_HOST,
-  MODEL_REVISION,
   modelDescription,
   modelFileUrl,
   modelById,
@@ -15,6 +22,8 @@ import {
   modelLabel,
   modelRepoUrl,
   onnxFiles,
+  SUBJECT_ADAPTERS,
+  subjectById,
 } from '../src/models';
 import { onnxFileName } from '../src/runtime';
 
@@ -72,10 +81,9 @@ describe('modelForMode', () => {
 });
 
 describe('model URLs', () => {
-  it('uses the Hub host, and the main branch (the Transformers.js default) for the chat model', () => {
+  it('uses the Hub host, and pins the chat model to the commit that has the LoRA graph', () => {
     expect(MODEL_HOST).toBe('https://huggingface.co/');
-    expect(MODEL_REVISION).toBe('main');
-    expect(CHAT_MODEL.revision).toBe('main');
+    expect(CHAT_MODEL.revision).toBe('d19b2d2d64792b7aba995d08fe42d5a25180f1b3');
   });
 
   it('pins the agent model to the v2 commit', () => {
@@ -97,9 +105,9 @@ describe('model URLs', () => {
     }
   });
 
-  it('keeps every chat model file URL on main', () => {
+  it('puts the pinned revision in every chat model file URL', () => {
     for (const file of ['config.json', 'tokenizer.json', ...onnxFiles(onnxFileName(), CHAT_MODEL)]) {
-      expect(modelFileUrl(file, CHAT_MODEL)).toBe(`https://huggingface.co/amit7000/hebrew-gemma-3-1b-onnx/resolve/main/${file}`);
+      expect(modelFileUrl(file, CHAT_MODEL)).toBe(`https://huggingface.co/amit7000/hebrew-gemma-3-1b-onnx/resolve/d19b2d2d64792b7aba995d08fe42d5a25180f1b3/${file}`);
     }
   });
 
@@ -115,7 +123,7 @@ describe('model URLs', () => {
 
   it('resolves files under …/resolve/<revision>/', () => {
     expect(modelFileUrl('config.json', CHAT_MODEL)).toBe(
-      'https://huggingface.co/amit7000/hebrew-gemma-3-1b-onnx/resolve/main/config.json',
+      'https://huggingface.co/amit7000/hebrew-gemma-3-1b-onnx/resolve/d19b2d2d64792b7aba995d08fe42d5a25180f1b3/config.json',
     );
     expect(modelFileUrl(onnxFileName(), AGENT_MODEL)).toBe(
       'https://huggingface.co/amit7000/hebrew-gemma-3-1b-js-agent-onnx/resolve/ed46a787075e3777b461eac8294cd9f608d10e26/onnx/model_q4.onnx',
@@ -160,6 +168,53 @@ describe('onnxFiles', () => {
       'onnx/model_q4.onnx_data_8',
       'onnx/model_q4.onnx_data_9',
     ]);
+  });
+});
+
+describe('subject LoRA adapters', () => {
+  it('lists the two subjects with their Hebrew labels and sizes', () => {
+    expect(SUBJECT_ADAPTERS.map((a) => [a.id, a.label, a.sizeBytes, adapterSizeMB(a)])).toEqual([
+      ['civics', 'אזרחות', 14_894_464, 15],
+      ['water_cycle', 'מחזור המים', 14_894_464, 15],
+    ]);
+  });
+
+  it('pins the repository, the revision and the graph names', () => {
+    expect(LORA_REPO_ID).toBe('amit7000/hebrew-gemma-3-1b-subject-loras');
+    expect(LORA_REVISION).toBe('739f1ce7df6b37e791bf774526ccfd6c1e3091e7');
+    expect(LORA_MODEL_FILE).toBe('model_q4_lora');
+    expect(LORA_EXTERNAL_DATA_NAME).toBe('model_q4.onnx_lora');
+    expect(SUBJECT_ADAPTERS.map(adapterFileUrl)).toEqual(
+      ['civics', 'water_cycle'].map(
+        (id) =>
+          `https://huggingface.co/amit7000/hebrew-gemma-3-1b-subject-loras/resolve/739f1ce7df6b37e791bf774526ccfd6c1e3091e7/${id}/lora.bin`,
+      ),
+    );
+  });
+
+  it('finds adapters by id; none, unknown and missing ids have none', () => {
+    expect(subjectById('civics')).toBe(SUBJECT_ADAPTERS[0]);
+    expect(subjectById('water_cycle')).toBe(SUBJECT_ADAPTERS[1]);
+    for (const id of ['none', 'history', '', null, undefined]) expect(subjectById(id)).toBeUndefined();
+  });
+
+  it('applies to the chat model only', () => {
+    expect(adapterForModel(CHAT_MODEL.id, 'civics')?.id).toBe('civics');
+    expect(adapterForModel(CHAT_MODEL.id, 'none')).toBeUndefined();
+    expect(adapterForModel(CHAT_MODEL.id, undefined)).toBeUndefined();
+    expect(adapterForModel(AGENT_MODEL.id, 'civics')).toBeUndefined();
+  });
+
+  it('lists the 10 base chunks as repo paths, plus the adapter bytes', () => {
+    const bytes = new Uint8Array([1, 2, 3]);
+    const entries = loraExternalDataEntries(CHAT_MODEL, bytes);
+    expect(entries).toHaveLength(11);
+    expect(entries[0]).toEqual({ path: 'model_q4.onnx_data', data: 'onnx/model_q4.onnx_data' });
+    expect(entries[9]).toEqual({ path: 'model_q4.onnx_data_9', data: 'onnx/model_q4.onnx_data_9' });
+    expect(entries[10]!.path).toBe('model_q4.onnx_lora');
+    expect(entries[10]!.data).toBe(bytes);
+    // The same files as the base model's, so the same cache entries.
+    expect(entries.slice(0, 10).map((e) => e.data)).toEqual(onnxFiles(onnxFileName(), CHAT_MODEL).slice(1));
   });
 });
 
